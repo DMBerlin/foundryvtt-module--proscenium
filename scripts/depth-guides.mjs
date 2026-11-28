@@ -851,8 +851,6 @@ class DepthCalibrationSession {
       const radius = Math.min(w, h) / 2;
       const circleCenterY = isFeet ? -radius : centerY;
       g.drawCircle(0, circleCenterY, radius);
-    } else if ( shape === EXTRA_SHAPES.SQUARE ) {
-      g.drawRect(-halfW, topY, w, h);
     } else {
       g.drawRoundedRect(-halfW, topY, w, h, Math.min(w, h) * 0.12);
     }
