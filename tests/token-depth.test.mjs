@@ -668,7 +668,7 @@ test("an opt-out whose restored footprint is rejected by the core keeps the toke
   assert.equal(optOut.texture.scaleX, undefined);
 });
 
-test("a vetoed scene reset keeps the stored base instead of deleting it", () => {
+test("a vetoed scene reset or recalculation keeps the token's previous perspective", () => {
   const scene = createMockScene({ gridType: 0 });
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
   const doc = createMockTokenDoc(scene, { x: 475, y: 175, width: 0.5, height: 0.5, flags: { proscenium: { base } } });
@@ -681,7 +681,15 @@ test("a vetoed scene reset keeps the stored base instead of deleting it", () => 
   assert.equal("sort" in changed, false);
   assert.equal(changed.texture.scaleX, undefined);
 
-  // Ordinary recalculation batches are left to the core untouched
+  // A recalculation whose footprint is vetoed does not keep the paired artwork scale and sort either
+  const recalc = { x: 425, y: 125, width: 1.5, height: 1.5, sort: 2, texture: { scaleX: 1.5, scaleY: 1.5 } };
+  const recalcState = prepareTokenPerspectiveUpdate(doc, recalc, { prosceniumSkip: true, prosceniumRecalculate: true });
+  for ( const k of MOVEMENT_FIELDS ) delete recalc[k];
+  reconcileTokenPerspectiveUpdate(doc, recalc, recalcState);
+  assert.equal("sort" in recalc, false);
+  assert.equal(recalc.texture.scaleX, undefined);
+
+  // Other module-originated batches are left to the core untouched
   assert.equal(prepareTokenPerspectiveUpdate(doc, { x: 1 }, { prosceniumSkip: true }), null);
 });
 

@@ -62,7 +62,7 @@ The API lives at `game.modules.get("proscenium").api`:
 | `getSceneConfig(scene)` | Normalized Proscenium settings of a scene. |
 | `getScaleAt(scene, {x, y}, {elevation, level})` | Returns `{scale, sortOffset, inverted, zone}` for a point, including Depth Zones. |
 | `isTokenExcluded(tokenDocument)` | Whether a token has opted out. |
-| `recalculateSceneTokens(scene, {duration})` | GM only. Re-applies perspective to every token that has not opted out. Returns the number of tokens the server updated. |
+| `recalculateSceneTokens(scene, {duration})` | GM only. Re-applies perspective to every token that has not opted out. Returns the number of tokens whose new perspective was applied; a token whose new footprint another module vetoes keeps its previous perspective and is not counted. |
 | `resetSceneTokens(scene, {duration})` | GM only. Restores every token to its saved base size. Returns the number of tokens whose saved base was released; tokens whose restore was blocked keep it. |
 | `openCalibration({scene})` / `closeCalibration()` | Opens or closes the canvas calibration. |
 | `toggleGuides(force)` | **Deprecated** since 0.3.0. Use `openCalibration` / `closeCalibration`. |

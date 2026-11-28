@@ -688,8 +688,10 @@ function rememberPendingResize(movementId, intent) {
 export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   if ( !options || preparedChanges.has(changed) ) return null;
   if ( options.prosceniumSkip ) {
-    // Scene resets are atomic displacements; remember whether this entry depends on its footprint
-    return options.prosceniumRestore ? createRestoreState(tokenDoc, changed) : null;
+    // Scene resets and recalculations are atomic displacements; remember whether this entry depends on its footprint
+    if ( options.prosceniumRestore ) return createRestoreState(tokenDoc, changed);
+    if ( options.prosceniumRecalculate ) return createRestoreState(tokenDoc, changed, { notifyKey: null });
+    return null;
   }
   preparedChanges.add(changed);
   if ( options.isUndo ) return prepareUndo(tokenDoc, changed, options);
@@ -1030,7 +1032,7 @@ async function commitSceneTokenUpdates(scene, updates, duration, extraOptions = 
  * Recalculate perspective for all tokens on a Scene.
  * @param {Scene} scene
  * @param {{duration?: number, configOverride?: object}} [options]
- * @returns {Promise<number>} Number of updated tokens
+ * @returns {Promise<number>} Number of tokens whose new perspective was applied (vetoed footprints are not counted)
  */
 export async function recalculateSceneTokens(scene, { duration = 200, configOverride = null } = {}) {
   if ( !scene || !game.user?.isGM ) return 0;
@@ -1038,6 +1040,8 @@ export async function recalculateSceneTokens(scene, { duration = 200, configOver
   if ( !config.enabled ) return 0;
 
   const updates = [];
+  const movement = {};
+  const expected = new Map();
   for ( const tokenDoc of scene.tokens ) {
     if ( isTokenExcluded(tokenDoc) ) continue;
     const ctx = createTransformContext(tokenDoc, scene, config);
@@ -1063,13 +1067,17 @@ export async function recalculateSceneTokens(scene, { duration = 200, configOver
       entryUpdate.y = transform.y;
       entryUpdate.width = transform.width;
       entryUpdate.height = transform.height;
+      requestDisplacement({ movement }, tokenDoc.id, transform);
+      expected.set(tokenDoc.id, transform);
     }
 
     if ( config.autoSort || src.sort !== transform.sort ) entryUpdate.sort = transform.sort;
     updates.push(entryUpdate);
   }
 
-  return (await commitSceneTokenUpdates(scene, updates, duration)).length;
+  // A token whose new footprint is vetoed keeps its previous perspective entirely and is not counted
+  const updated = await commitSceneTokenUpdates(scene, updates, duration, { movement, prosceniumRecalculate: true });
+  return updated.filter(doc => !expected.has(doc.id) || sameFootprint(doc._source, expected.get(doc.id))).length;
 }
 
 /**
