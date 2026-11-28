@@ -28,6 +28,10 @@ Não edite as seções de versão à mão.
 - Tokens colados em cenas com Proscenium desativado restauram o tamanho base salvo.
 - Regiões criadas já com Zonas de Profundidade recalculam os tokens da cena.
 - Falhas de sincronização da cena e de injeção na SceneConfig passam a ser registradas e notificadas.
+- Desativar o Proscenium em um token e restaurar a cena são deslocamentos atômicos; se o core vetar, o tamanho base é mantido e o GM é avisado.
+- Redimensionamentos via waypoint só alteram o tamanho base quando o token realmente alcança o segmento final do movimento.
+- Desfazer (Ctrl+Z) após desativar o Proscenium em um token restaura o tamanho base e reativa o token corretamente.
+- Tokens recortados e colados em outra cena preservam o tamanho base; a calibração atualiza a prévia de tokens criados, movidos ou removidos.
 
 ## v0.2.0 - 2026-11-28
 
