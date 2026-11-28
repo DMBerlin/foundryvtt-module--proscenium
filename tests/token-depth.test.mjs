@@ -9,6 +9,7 @@ import {
   handlePreCreateToken,
   prepareTokenPerspectiveUpdate,
   reconcileTokenPerspectiveUpdate,
+  releaseInjectedMovement,
   resolveScaleAtAnchor
 } from "../scripts/token-depth.mjs";
 
@@ -398,6 +399,30 @@ test("an Undo that brings back a stored base is applied verbatim and clears a ne
   const explicit = { ...structuredClone(snapshot), flags: { proscenium: { base, exclude: false } } };
   prepareTokenPerspectiveUpdate(doc, explicit, { isUndo: true });
   assert.equal(explicit.flags.proscenium.exclude, false);
+});
+
+test("an opt-out overridden by a caller-supplied movement keeps the base and the injected entry is released", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
+  const scaled = createMockTokenDoc(scene, { x: 475, y: 175, width: 0.5, height: 0.5, flags: { proscenium: { base } } });
+  const callerMove = { waypoints: [{ x: 600, y: 175 }] };
+  const options = { movement: { [scaled.id]: callerMove } };
+  const optOut = { flags: { proscenium: { exclude: true } } };
+  const state = prepareTokenPerspectiveUpdate(scaled, optOut, options);
+  assert.equal(options.movement[scaled.id], callerMove);
+  Object.assign(optOut, { x: 600, y: 175, width: 0.5, height: 0.5 });
+  reconcileTokenPerspectiveUpdate(scaled, optOut, state);
+  assert.equal("base" in optOut.flags.proscenium, false);
+  assert.equal("exclude" in optOut.flags.proscenium, false);
+  releaseInjectedMovement(options, scaled.id, state);
+  assert.equal(options.movement[scaled.id], callerMove);
+
+  const own = {};
+  const scaled2 = createMockTokenDoc(scene, { x: 475, y: 175, width: 0.5, height: 0.5, flags: { proscenium: { base } } });
+  const state2 = prepareTokenPerspectiveUpdate(scaled2, { flags: { proscenium: { exclude: true } } }, own);
+  assert.ok(own.movement[scaled2.id]);
+  releaseInjectedMovement(own, scaled2.id, state2);
+  assert.equal(scaled2.id in own.movement, false);
 });
 
 test("repeated entries for the same token in one batch each get their own perspective state", () => {

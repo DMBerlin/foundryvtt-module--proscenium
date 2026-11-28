@@ -10,6 +10,7 @@ import {
   handlePreCreateToken,
   isTokenExcluded,
   prepareTokenPerspectiveUpdate,
+  releaseInjectedMovement,
   recalculateSceneTokens,
   reconcileTokenPerspectiveUpdate,
   resetSceneTokens,
@@ -97,7 +98,12 @@ Hooks.once("i18nInit", () => {
       /** @override */
       async _preUpdate(changed, options, user) {
         const state = prepareTokenPerspectiveUpdate(this, changed, options);
-        const allowed = await super._preUpdate(changed, options, user);
+        let allowed;
+        try {
+          allowed = await super._preUpdate(changed, options, user);
+        } finally {
+          releaseInjectedMovement(options, this.id, state);
+        }
         if ( allowed === false ) return false;
         reconcileTokenPerspectiveUpdate(this, changed, state);
         return allowed;

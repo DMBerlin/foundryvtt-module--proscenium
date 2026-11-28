@@ -308,7 +308,30 @@ function createForcedDeletion() {
  */
 function requestDisplacement(options, tokenId, { x, y, width, height }) {
   options.movement ??= {};
-  options.movement[tokenId] ??= { waypoints: [{ x, y, width, height, action: "displace" }] };
+  if ( options.movement[tokenId] ) return false;
+  options.movement[tokenId] = { waypoints: [{ x, y, width, height, action: "displace" }] };
+  return true;
+}
+
+/**
+ * Remove a movement request this module injected into the shared batch options once the core has consumed it,
+ * so a later update of the same token in the same batch cannot replay it.
+ * @param {object} options
+ * @param {string} tokenId
+ * @param {ReturnType<typeof prepareTokenPerspectiveUpdate>} state
+ */
+export function releaseInjectedMovement(options, tokenId, state) {
+  if ( state?.injectedMovement ) delete options?.movement?.[tokenId];
+}
+
+/**
+ * Whether an accepted geometry matches an expected one within rounding tolerance.
+ * @param {{x: number, y: number, width: number, height: number}} a
+ * @param {{x: number, y: number, width: number, height: number}} b
+ */
+function sameFootprint(a, b) {
+  return (Math.abs(a.x - b.x) <= POSITION_TOLERANCE_PX) && (Math.abs(a.y - b.y) <= POSITION_TOLERANCE_PX)
+    && (Math.abs(a.width - b.width) < DIMENSION_EPSILON) && (Math.abs(a.height - b.height) < DIMENSION_EPSILON);
 }
 
 /**
@@ -510,6 +533,7 @@ function restoreExcludedTokenUpdate(tokenDoc, changed, options) {
     height: changed.height ?? src.height
   };
   const restored = computeRestoreFields(ctx, placement, getBaseTokenMetrics(tokenDoc));
+  let injectedMovement = false;
   if (
     restored.x !== placement.x || restored.y !== placement.y
     || restored.width !== placement.width || restored.height !== placement.height
@@ -518,13 +542,26 @@ function restoreExcludedTokenUpdate(tokenDoc, changed, options) {
     changed.y = restored.y;
     changed.width = restored.width;
     changed.height = restored.height;
-    requestDisplacement(options, tokenDoc.id, restored);
+    injectedMovement = requestDisplacement(options, tokenDoc.id, restored);
   }
   setNestedProperty(changed, "texture.scaleX", restored.texture.scaleX);
   setNestedProperty(changed, "texture.scaleY", restored.texture.scaleY);
   changed.sort = restored.sort;
   setNestedProperty(changed, `flags.${MODULE_ID}.base`, createForcedDeletion());
-  return { kind: "restore", requiresGeometry: "width" in changed };
+  return createRestoreState(changed, injectedMovement);
+}
+
+/**
+ * Build the reconcile state of a restore: the footprint it must land on for the base to be released.
+ * @param {object} changed
+ * @param {boolean} [injectedMovement]
+ */
+function createRestoreState(changed, injectedMovement = false) {
+  const requiresGeometry = ["x", "y", "width", "height"].some(k => k in changed);
+  const expected = requiresGeometry
+    ? { x: changed.x, y: changed.y, width: changed.width, height: changed.height }
+    : null;
+  return { kind: "restore", requiresGeometry, expected, injectedMovement };
 }
 
 /**
@@ -553,7 +590,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   if ( !options || preparedChanges.has(changed) ) return null;
   if ( options.prosceniumSkip ) {
     // Scene resets are atomic displacements; remember whether this entry depends on its footprint
-    return options.prosceniumRestore ? { kind: "restore", requiresGeometry: "width" in changed } : null;
+    return options.prosceniumRestore ? createRestoreState(changed) : null;
   }
   preparedChanges.add(changed);
 
@@ -764,7 +801,14 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
   const moved = getMovementFields().some(k => k in changed);
 
   if ( state.kind === "restore" ) {
-    if ( state.requiresGeometry && !moved ) {
+    const accepted = {
+      x: changed.x ?? src.x,
+      y: changed.y ?? src.y,
+      width: changed.width ?? src.width,
+      height: changed.height ?? src.height
+    };
+    // Also catches a caller-supplied movement for the same token that took precedence over the restore
+    if ( state.requiresGeometry && (!moved || !sameFootprint(accepted, state.expected)) ) {
       revertRestoreTransition(changed);
       console.warn(`${MODULE_ID} | Restoring the base size of Token [${tokenDoc.id}] was vetoed; its stored base is kept.`);
       globalThis.ui?.notifications?.warn?.(globalThis.game?.i18n?.format?.("PROSCENIUM.Notifications.RestoreVetoed",
