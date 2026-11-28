@@ -343,6 +343,27 @@ test("a resize on the final waypoint is committed only when the core reaches tha
   assert.equal(changed2.flags.proscenium.base.width, 1.5);
 });
 
+test("a checkpoint inside the resized final segment keeps the base matching the size the core applied", () => {
+  // Texture mode: the core gives every point of the final segment that segment's width/height (foundry.mjs
+  // region segmentizer), so a checkpoint there already carries the new size and the new base must follow it.
+  const scene = createMockScene({ gridType: 1 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const options = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 650, width: 2, height: 2 }] } } };
+  const changed = {};
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  Object.assign(changed, { x: 450, y: 550, width: 2, height: 2 });
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.equal(changed.flags.proscenium.base.width, 2);
+
+  const stopped = {};
+  const doc2 = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const state2 = prepareTokenPerspectiveUpdate(doc2, stopped, { movement: { [doc2.id]: { waypoints: [{ x: 450, y: 650, width: 2, height: 2 }] } } });
+  Object.assign(stopped, { x: 450, y: 550, width: 1, height: 1 });
+  reconcileTokenPerspectiveUpdate(doc2, stopped, state2);
+  assert.equal(stopped.flags.proscenium.base.width, 1);
+});
+
 test("repeated entries for the same token in one batch each get their own perspective state", () => {
   const scene = createMockScene({ gridType: 1 });
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
