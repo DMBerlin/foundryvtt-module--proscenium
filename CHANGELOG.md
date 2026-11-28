@@ -40,6 +40,10 @@ Não edite as seções de versão à mão.
 - Recalcular a cena é atômico: um token cujo footprint é vetado mantém a perspectiva anterior e não é contado.
 - Reverter um movimento registrado através de um redimensionamento restaura também a base.
 - Pressionar Esc logo ao abrir a calibração não deixa mais a ficha da cena recolhida.
+- Um movimento interrompido por uma parede, ou planejado e iniciado depois, mantém a base do trecho realmente percorrido.
+- Reverter um movimento registrado sem redimensionamento mantém a base, mesmo em tamanhos limitados pela escala mínima.
+- Trocar de Token inteiro para Apenas arte mantém o token centrado no mesmo ponto.
+- Esc cancela a calibração mesmo com o seletor de forma em foco.
 
 ## v0.2.0 - 2026-11-28
 
