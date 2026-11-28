@@ -12,6 +12,9 @@ export class CalibrationHud {
   /** @type {Record<string, Function>} */
   #callbacks;
 
+  /** @type {HTMLElement|null} Element that had focus before the HUD opened, restored when it closes */
+  #returnFocus = null;
+
   /**
    * @param {{
    *   onField: (field: string, value: number) => void,
@@ -144,6 +147,11 @@ export class CalibrationHud {
     hud.addEventListener("click", this.#onClick);
     document.body.appendChild(hud);
     this.#element = hud;
+
+    // Move keyboard focus into the dialog so its controls are reachable without a pointer
+    const active = document.activeElement;
+    this.#returnFocus = (active instanceof HTMLElement) && (active !== document.body) ? active : null;
+    hud.querySelector("input, select, button")?.focus({ preventScroll: true });
   }
 
   /**
@@ -198,8 +206,12 @@ export class CalibrationHud {
 
   /** Remove the HUD from the DOM. */
   destroy() {
+    const hadFocus = this.contains(document.activeElement);
     this.#element?.remove();
     this.#element = null;
+    const target = this.#returnFocus;
+    this.#returnFocus = null;
+    if ( hadFocus && target?.isConnected ) target.focus({ preventScroll: true });
   }
 
   #onInput = event => {
