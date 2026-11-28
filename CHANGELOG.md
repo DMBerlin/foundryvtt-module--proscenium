@@ -10,6 +10,10 @@ Não edite as seções de versão à mão.
 
 ## Unreleased
 
+## v0.1.0 - 2026-11-28
+
+**Compatibilidade:** Foundry VTT (mínimo 14, verificado 14.370)
+
 ### Added
 
 - Perspectiva de profundidade no eixo Z para cenas *Theater of the Mind* no Foundry VTT v14+, 100% agnóstico a sistema e sem dependências externas.
