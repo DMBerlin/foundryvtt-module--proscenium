@@ -33,16 +33,18 @@ const FALLBACK_MOVEMENT_FIELDS = Object.freeze(["x", "y", "elevation", "width", 
 const preparedChanges = new WeakSet();
 /**
  * Token flag holding the resize intent of a movement the core split at a Region checkpoint or kept as planned:
- * `{movementId, bases, originalBase}`. The core resubmits the remaining (already perspective-adjusted) waypoints with
+ * `{movementId, sizes}`, the base width and height from each remaining waypoint on. The core resubmits the remaining (already perspective-adjusted) waypoints with
  * that ID as `_movementArguments.movementId`, possibly from another owner's client, so the intent lives on the token.
  */
 const PENDING_RESIZE_FLAG = "pendingResize";
 /**
  * Token flag listing `{movementId, width, height}`: the base size in effect before a recorded movement changed it,
- * so rewinding that movement with `TokenDocument#revertRecordedMovement` brings the base back with it.
+ * so rewinding that movement with `TokenDocument#revertRecordedMovement` brings the base back with it. Entries live
+ * exactly as long as their movement stays in the core's `_movementHistory`.
  */
 const BASE_HISTORY_FLAG = "baseHistory";
-const MAX_BASE_HISTORY = 20;
+/** Internal movement bookkeeping flags; never part of the public flag contract and never copied to new tokens. */
+const MOVEMENT_FLAGS = Object.freeze([PENDING_RESIZE_FLAG, BASE_HISTORY_FLAG]);
 
 const RESTORE_VETOED_KEY = "PROSCENIUM.Notifications.RestoreVetoed";
 const UNDO_VETOED_KEY = "PROSCENIUM.Notifications.UndoVetoed";
@@ -364,8 +366,10 @@ function revertRestoreTransition(changed) {
   else if ( flags ) {
     delete flags.exclude;
     delete flags.base;
+    for ( const key of MOVEMENT_FLAGS ) delete flags[key];
   }
   delete changed[`flags.${MODULE_ID}.base`];
+  for ( const key of MOVEMENT_FLAGS ) delete changed[`flags.${MODULE_ID}.${key}`];
   // A rewound movement history must not outlive the movement it rewinds
   delete changed._movementHistory;
   if ( changed.texture ) {
@@ -436,6 +440,10 @@ export function handlePreCreateToken(tokenDoc, data, options) {
   );
   if ( isPasted && tokenDoc._source?.flags?.[MODULE_ID] ) {
     delete tokenDoc._source.flags[MODULE_ID]._pasted;
+  }
+  // A new token starts with an empty movement history, so bookkeeping copied from another token is meaningless
+  if ( tokenDoc._source?.flags?.[MODULE_ID] ) {
+    for ( const key of MOVEMENT_FLAGS ) delete tokenDoc._source.flags[MODULE_ID][key];
   }
 
   if ( options?.prosceniumSkip ) return;
@@ -580,7 +588,11 @@ function prepareUndo(tokenDoc, changed, options) {
     setNestedProperty(changed, `flags.${MODULE_ID}.exclude`, createForcedDeletion());
   }
   const origin = options.movement?.[tokenDoc.id]?.waypoints?.at(-1);
-  if ( origin ) return createRestoreState(tokenDoc, origin, { notifyKey: restoresBase ? UNDO_VETOED_KEY : null });
+  if ( origin ) {
+    // The core snapshot cannot delete a nested flag it did not see before, so stale entries are pruned here
+    if ( Array.isArray(changed._movementHistory) ) pruneBaseHistory(tokenDoc, changed, changed._movementHistory);
+    return createRestoreState(tokenDoc, origin, { notifyKey: restoresBase ? UNDO_VETOED_KEY : null });
+  }
   if ( "_movementHistory" in changed ) return prepareRecordedRewind(tokenDoc, changed);
   return null;
 }
@@ -617,10 +629,7 @@ function prepareRecordedRewind(tokenDoc, changed) {
     base = { ...base, width: restored.width, height: restored.height };
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }
-  if ( history.some(entry => !kept.has(entry.movementId)) ) {
-    setNestedProperty(changed, `flags.${MODULE_ID}.${BASE_HISTORY_FLAG}`,
-      history.filter(entry => kept.has(entry.movementId)));
-  }
+  pruneBaseHistory(tokenDoc, changed, changed._movementHistory ?? []);
   const transform = computeTokenTransformAt(ctx, base, placement);
   setNestedProperty(changed, "texture.scaleX", transform.scaleX);
   setNestedProperty(changed, "texture.scaleY", transform.scaleY);
@@ -664,15 +673,17 @@ function unscaleTokenDimension(ctx, edited, scale) {
 function prepareContinuation(tokenDoc, changed, options, ctx) {
   const movementId = options._movementArguments.movementId;
   const flagged = tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG);
-  const stored = (flagged?.movementId === movementId) ? flagged : null;
+  const stored = ((flagged?.movementId === movementId) && Array.isArray(flagged.sizes)) ? flagged : null;
   if ( flagged ) setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, createForcedDeletion());
-  const originalBase = stored?.originalBase ?? getBaseTokenMetrics(tokenDoc);
+  // Only the pending sizes are carried over, so appearance edits made since the plan (texture scale, sort) stay
+  const originalBase = getBaseTokenMetrics(tokenDoc);
   const waypoints = options.movement[tokenDoc.id].waypoints;
   const origin = getSourcePlacement(tokenDoc);
   const resolved = resolveWaypoints(origin, waypoints);
   // The core resubmits only the explicit waypoints it has not finished, which are the last ones of the plan
-  const bases = stored
-    ? [...Array(Math.max(waypoints.length - stored.bases.length, 0)).fill(originalBase), ...stored.bases]
+  const storedBases = stored?.sizes.map(({ width, height }) => ({ ...originalBase, width, height }));
+  const bases = storedBases
+    ? [...Array(Math.max(waypoints.length - storedBases.length, 0)).fill(originalBase), ...storedBases]
       .slice(-waypoints.length)
     : null;
   const base = bases?.at(-1) ?? originalBase;
@@ -722,10 +733,28 @@ function recordBaseHistory(tokenDoc, changed, move, base) {
   if ( !move?.recorded || sameSize(before, base) ) return;
   const history = tokenDoc.getFlag?.(MODULE_ID, BASE_HISTORY_FLAG) ?? [];
   if ( history.some(entry => entry.movementId === move.id) ) return;
-  const live = new Set((tokenDoc._source._movementHistory ?? []).map(w => w.movementId));
-  const next = [...history.filter(entry => live.has(entry.movementId)),
-    { movementId: move.id, width: before.width, height: before.height }];
-  setNestedProperty(changed, `flags.${MODULE_ID}.${BASE_HISTORY_FLAG}`, next.slice(-MAX_BASE_HISTORY));
+  pruneBaseHistory(tokenDoc, changed, tokenDoc._source._movementHistory ?? [],
+    { movementId: move.id, width: before.width, height: before.height });
+}
+
+/**
+ * Keep only the base history entries whose movement is still in the given core movement history.
+ * @param {TokenDocument} tokenDoc
+ * @param {object} changed
+ * @param {{movementId: string}[]} movementHistory  The core movement history the update leaves in place
+ * @param {object} [added]                           A new entry to append
+ */
+function pruneBaseHistory(tokenDoc, changed, movementHistory, added = null) {
+  // An Undo that deletes the whole namespace (an operator, not a plain object) already removes the history
+  const pending = changed.flags?.[MODULE_ID];
+  if ( pending && (Object.getPrototypeOf(pending) !== Object.prototype) ) return;
+  const history = tokenDoc.getFlag?.(MODULE_ID, BASE_HISTORY_FLAG) ?? [];
+  const live = new Set(movementHistory.map(w => w.movementId));
+  const next = history.filter(entry => live.has(entry.movementId));
+  if ( added ) next.push(added);
+  if ( next.length !== history.length || added ) {
+    setNestedProperty(changed, `flags.${MODULE_ID}.${BASE_HISTORY_FLAG}`, next);
+  }
 }
 
 /**
@@ -953,12 +982,12 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
     const remaining = outcome.pendingCount ? bases.slice(-outcome.pendingCount) : [];
     // A planned move keeps every waypoint pending, and starting it later resubmits them as a continuation
     if ( move?.id && remaining.some(b => !sameSize(b, base)) ) {
-      pendingIntent = { movementId: move.id, bases: remaining, originalBase: base };
+      pendingIntent = { movementId: move.id, sizes: remaining.map(({ width, height }) => ({ width, height })) };
     }
   } else if ( state.dimensionEdited && !(moved && state.target && sameSize(accepted, state.target, src)) ) {
     // A resize the core refused must not leave a rescaled base behind, but a planned one is kept for its start
     if ( (outcome.kind === "planned") && move?.id ) {
-      pendingIntent = { movementId: move.id, bases: [state.base], originalBase: state.originalBase };
+      pendingIntent = { movementId: move.id, sizes: [{ width: state.base.width, height: state.base.height }] };
     }
     base = { ...base, width: state.originalBase.width, height: state.originalBase.height };
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);

@@ -558,6 +558,8 @@ test("revertRecordedMovement keeps the recorded geometry and rescales the artwor
   for ( const k of ["x", "y", "width", "height"] ) delete blocked[k];
   reconcileTokenPerspectiveUpdate(resized, blocked, blockedState);
   assert.equal(blocked.flags.proscenium.base, undefined);
+  // The vetoed rewind keeps the history entry too, so retrying it still restores the base
+  assert.equal(blocked.flags.proscenium.baseHistory, undefined);
 });
 
 test("a planned resize keeps its base until the movement starts, then commits it", () => {
@@ -670,6 +672,61 @@ test("switching to Artwork only brings the base size back around the same anchor
     { x: 425, y: 725, width: 1.5, height: 1.5 });
   assert.deepEqual([transform.x, transform.y, transform.width, transform.height], [450, 750, 1, 1]);
   assert.deepEqual(transform.anchor, { x: 500, y: 800 });
+});
+
+test("movement bookkeeping flags follow the core movement history and never reach new tokens", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  // Every resize still in the core history keeps its entry, however many there are
+  const ids = Array.from({ length: 25 }, (_, i) => `m${i}`);
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, _movementHistory: ids.map(movementId => ({ movementId })),
+    flags: { proscenium: { base, baseHistory: ids.map(movementId => ({ movementId, width: 1, height: 1 })) } } });
+  const grow = {};
+  const growOptions = { movement: { [doc.id]: { waypoints: [{ x: 400, y: 400, width: 2, height: 2 }] } } };
+  const growState = prepareTokenPerspectiveUpdate(doc, grow, growOptions);
+  Object.assign(grow, growOptions.movement[doc.id].waypoints[0]);
+  growOptions._movement = { [doc.id]: { id: "m25", recorded: true, pending: { waypoints: [] } } };
+  reconcileTokenPerspectiveUpdate(doc, grow, growState);
+  assert.equal(grow.flags.proscenium.baseHistory.length, 26);
+  assert.equal(grow.flags.proscenium.baseHistory[0].movementId, "m0");
+
+  // Ctrl+Z restores an older core history; entries of the movements it drops are pruned
+  const undo = { _movementHistory: [{ movementId: "m0" }] };
+  const undoOptions = { isUndo: true, movement: { [doc.id]: { waypoints: [{ x: 450, y: 450, width: 1, height: 1 }] } } };
+  prepareTokenPerspectiveUpdate(doc, undo, undoOptions);
+  assert.deepEqual(undo.flags.proscenium.baseHistory.map(e => e.movementId), ["m0"]);
+
+  // A copied or prototype token keeps its base but not another token's movement bookkeeping
+  const copy = createMockTokenDoc(scene, { flags: { proscenium: { base, baseHistory: [{ movementId: "m0", width: 1, height: 1 }],
+    pendingResize: { movementId: "p", sizes: [{ width: 2, height: 2 }] } } } });
+  handlePreCreateToken(copy, {}, {});
+  assert.deepEqual(Object.keys(copy._source.flags.proscenium).sort(), ["base"]);
+});
+
+test("starting a planned resize keeps appearance edits made after planning it", () => {
+  const scene = createMockScene({ gridType: 1 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const options = { movement: { [doc.id]: { waypoints: [{ x: 400, y: 400, width: 2, height: 2 }] } } };
+  const changed = {};
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  const planned = options.movement[doc.id].waypoints.map(w => ({ ...w }));
+  for ( const k of ["x", "y", "width", "height"] ) delete changed[k];
+  options._movement = { [doc.id]: { id: "plan-1", pending: { waypoints: planned.map(w => ({ ...w })) } } };
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  commitFlags(doc, changed);
+  // The artwork is mirrored before the plan starts
+  doc._source.flags.proscenium.base = { ...doc._source.flags.proscenium.base, scaleX: -1.5 };
+  const started = {};
+  const startOptions = { movement: { [doc.id]: { waypoints: planned.map(w => ({ ...w })) } },
+    _movementArguments: { movementId: "plan-1", continuationId: "c" } };
+  const startState = prepareTokenPerspectiveUpdate(doc, started, startOptions);
+  startOptions._movement = { [doc.id]: { id: "plan-1", pending: { waypoints: [] } } };
+  Object.assign(started, planned[0]);
+  reconcileTokenPerspectiveUpdate(doc, started, startState);
+  assert.equal(started.flags.proscenium.base.width, 2);
+  assert.equal(started.flags.proscenium.base.scaleX, -1.5);
+  assert.ok(started.texture.scaleX < 0);
 });
 
 test("a movement resumed after a Region checkpoint is not rescaled and carries its pending resize", () => {
