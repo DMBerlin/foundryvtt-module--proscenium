@@ -45,10 +45,11 @@ export class CalibrationHud {
 
   /**
    * Build the HUD and attach it to the document body.
-   * @param {{draft: object, isSheetMode: boolean}} options
+   * @param {{draft: object, isSheetMode: boolean, returnFocus?: HTMLElement|null}} options
+   *   `returnFocus` is the launcher to focus on close; defaults to the element focused when the HUD opens
    */
-  render({ draft, isSheetMode }) {
-    this.destroy();
+  render({ draft, isSheetMode, returnFocus = null }) {
+    this.destroy({ restoreFocus: false });
     const esc = value => foundry.utils.escapeHTML(String(value));
     const loc = key => esc(game.i18n.localize(key));
     const fmt = (key, data) => esc(game.i18n.format(key, data));
@@ -149,7 +150,7 @@ export class CalibrationHud {
     this.#element = hud;
 
     // Move keyboard focus into the dialog so its controls are reachable without a pointer
-    const active = document.activeElement;
+    const active = returnFocus ?? document.activeElement;
     this.#returnFocus = (active instanceof HTMLElement) && (active !== document.body) ? active : null;
     hud.querySelector("input, select, button")?.focus({ preventScroll: true });
   }
@@ -204,14 +205,20 @@ export class CalibrationHud {
     if ( btn ) btn.disabled = saving;
   }
 
-  /** Remove the HUD from the DOM. */
-  destroy() {
+  /**
+   * Remove the HUD from the DOM.
+   * @param {{restoreFocus?: boolean}} [options]  Pass `restoreFocus: false` when the caller returns focus itself
+   *   (for example after a minimized sheet has been maximized again)
+   * @returns {HTMLElement|null} The element focus should return to, or null when the HUD did not hold focus
+   */
+  destroy({ restoreFocus = true } = {}) {
     const hadFocus = this.contains(document.activeElement);
     this.#element?.remove();
     this.#element = null;
-    const target = this.#returnFocus;
+    const target = hadFocus ? this.#returnFocus : null;
     this.#returnFocus = null;
-    if ( hadFocus && target?.isConnected ) target.focus({ preventScroll: true });
+    if ( restoreFocus && target?.isConnected ) target.focus({ preventScroll: true });
+    return target;
   }
 
   #onInput = event => {

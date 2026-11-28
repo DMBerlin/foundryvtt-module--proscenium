@@ -139,6 +139,9 @@ class DepthCalibrationSession {
       return false;
     }
 
+    // Remember the launcher before a prior session or the owner sheet moves focus away
+    const launcher = document.activeElement;
+
     // Close any prior session cleanly (restoring its sheet if minimized) before opening a new one
     this.close({ restoreSheet: true });
 
@@ -162,7 +165,7 @@ class DepthCalibrationSession {
     }
 
     this.#buildCanvasOverlay();
-    this.#buildHud();
+    this.#buildHud(launcher);
     window.addEventListener("keydown", this.#onKeyDown, true);
     this.#registerTokenHooks();
     this.#redrawAll();
@@ -240,7 +243,8 @@ class DepthCalibrationSession {
     this.#extraRef = null;
     this.#extraEnabled = false;
 
-    this.#hud?.destroy();
+    // A minimized sheet hides its content, so focus can only return once it has been maximized again
+    const focusTarget = this.#hud?.destroy({ restoreFocus: !sheetToRestore }) ?? null;
     this.#hud = null;
 
     this.#active = false;
@@ -253,7 +257,12 @@ class DepthCalibrationSession {
     this.#saving = false;
 
     if ( sheetToRestore && typeof sheetToRestore.maximize === "function" ) {
-      sheetToRestore.maximize();
+      Promise.resolve(sheetToRestore.maximize()).then(() => {
+        if ( !focusTarget ) return;
+        const target = focusTarget.isConnected ? focusTarget
+          : sheetToRestore.element?.querySelector?.('[data-proscenium-action="calibrate"]');
+        target?.focus({ preventScroll: true });
+      });
     }
   }
 
@@ -544,7 +553,8 @@ class DepthCalibrationSession {
     window.removeEventListener("blur", this.#onPointerEnd);
   }
 
-  #buildHud() {
+  /** @param {Element|null} launcher  Element to return focus to when the session closes */
+  #buildHud(launcher) {
     this.#hud = new CalibrationHud({
       onField: (field, value) => this.#setDraftField(field, value),
       onNudge: (field, delta) => {
@@ -567,7 +577,11 @@ class DepthCalibrationSession {
       onCancel: () => this.close({ restoreSheet: true }),
       onConfirm: () => this.#confirm()
     });
-    this.#hud.render({ draft: this.#draft, isSheetMode: Boolean(this.#ownerSheet) });
+    this.#hud.render({
+      draft: this.#draft,
+      isSheetMode: Boolean(this.#ownerSheet),
+      returnFocus: launcher instanceof HTMLElement ? launcher : null
+    });
   }
 
   /**
