@@ -21,14 +21,7 @@ help: ## Show available commands
 		awk 'BEGIN {FS = ":.*## "}; {printf "  %-15s %s\n", $$1, $$2}'
 
 check: ## Validate module.json, i18n key parity, JS syntax, and unit tests
-	@python3 -c 'import json; \
-		flat=lambda d,p="": {f"{p}.{k}" if p else k for k,v in d.items() if not isinstance(v,dict)} | \
-		set().union(*(flat(v,f"{p}.{k}" if p else k) for k,v in d.items() if isinstance(v,dict))); \
-		json.load(open("module.json")); \
-		en=flat(json.load(open("lang/en.json"))); \
-		pt=flat(json.load(open("lang/pt-BR.json"))); \
-		assert en==pt, f"i18n mismatch: en-pt={en-pt}, pt-en={pt-en}"; \
-		print(f"i18n OK ({len(en)} keys)")'
+	@node tools/check-i18n.mjs
 	@for f in scripts/*.mjs tools/*.mjs tests/*.mjs; do node --check "$$f" || exit 1; done
 	@node --test tests/*.test.mjs
 
