@@ -1,0 +1,228 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  applyPreviewPerspective,
+  findActiveDepthZone,
+  getBaseTokenMetrics,
+  handlePasteTokenData,
+  handlePreCreateToken,
+  prepareTokenPerspectiveUpdate
+} from "../scripts/token-depth.mjs";
+
+function createMockScene({
+  gridType = 0,
+  size = 100,
+  sceneY = 0,
+  sceneHeight = 1000,
+  proscenium = {},
+  regions = []
+} = {}) {
+  return {
+    id: "scene-1",
+    grid: { type: gridType, size, sizeX: size, sizeY: size },
+    dimensions: { sceneY, sceneHeight, y: sceneY, height: sceneHeight },
+    activeLevel: { id: "level-ground" },
+    flags: {
+      proscenium: {
+        enabled: true,
+        horizonY: 0.2,
+        foregroundY: 0.8,
+        minScale: 0.5,
+        maxScale: 1.5,
+        curve: "linear",
+        scalingMode: "auto",
+        anchorMode: "center",
+        autoSort: true,
+        clamp: true,
+        ...proscenium
+      }
+    },
+    regions: new Set(regions)
+  };
+}
+
+function createMockTokenDoc(scene, overrides = {}) {
+  const source = {
+    x: 450,
+    y: 450,
+    width: 1,
+    height: 1,
+    elevation: 0,
+    level: "level-ground",
+    sort: 5,
+    texture: { scaleX: 1, scaleY: 1 },
+    flags: {},
+    ...overrides
+  };
+  const doc = {
+    id: "tok-1",
+    parent: scene,
+    _source: source,
+    get x() { return source.x; },
+    set x(v) { source.x = v; },
+    get y() { return source.y; },
+    set y(v) { source.y = v; },
+    get width() { return source.width; },
+    set width(v) { source.width = v; },
+    get height() { return source.height; },
+    set height(v) { source.height = v; },
+    get elevation() { return source.elevation; },
+    get level() { return source.level; },
+    get sort() { return source.sort; },
+    set sort(v) { source.sort = v; },
+    get texture() { return source.texture; },
+    get flags() { return source.flags; },
+    getFlag(ns, key) {
+      return source.flags?.[ns]?.[key];
+    },
+    getSize(data = {}) {
+      const w = data.width ?? source.width;
+      const h = data.height ?? source.height;
+      return { width: w * scene.grid.sizeX, height: h * scene.grid.sizeY };
+    },
+    updateSource(update) {
+      for ( const [k, v] of Object.entries(update) ) {
+        if ( k === "flags.proscenium.base" ) {
+          source.flags.proscenium ??= {};
+          source.flags.proscenium.base = v;
+        } else if ( k === "texture" ) {
+          Object.assign(source.texture, v);
+        } else {
+          source[k] = v;
+        }
+      }
+    }
+  };
+  return doc;
+}
+
+test("getBaseTokenMetrics reads source fallback and stored base including sort", () => {
+  const scene = createMockScene();
+  const doc = createMockTokenDoc(scene, { width: 2, height: 2, sort: 17, texture: { scaleX: -1, scaleY: 1 } });
+  assert.deepEqual(getBaseTokenMetrics(doc), { width: 2, height: 2, scaleX: -1, scaleY: 1, sort: 17 });
+});
+
+test("findActiveDepthZone enforces level filtering and deterministic priority tie-breaking", () => {
+  const regionOtherLevel = {
+    id: "reg-z",
+    includedInLevel: lvl => lvl === "level-upper",
+    testPoint: () => true,
+    behaviors: [{ id: "beh-1", type: "proscenium.depthZone", disabled: false, system: { mode: "fixed", scale: 0.3, priority: 10 } }]
+  };
+  const regionA = {
+    id: "reg-a",
+    includedInLevel: lvl => lvl === "level-ground",
+    testPoint: () => true,
+    behaviors: [{ id: "beh-1", type: "proscenium.depthZone", disabled: false, system: { mode: "fixed", scale: 0.6, priority: 5 } }]
+  };
+  const regionB = {
+    id: "reg-b",
+    includedInLevel: lvl => lvl === "level-ground",
+    testPoint: () => true,
+    behaviors: [{ id: "beh-1", type: "proscenium.depthZone", disabled: false, system: { mode: "fixed", scale: 0.8, priority: 5 } }]
+  };
+
+  const scene = createMockScene({ regions: [regionOtherLevel, regionA, regionB] });
+  const match = findActiveDepthZone(scene, { x: 500, y: 500 }, 0, null);
+  assert.equal(match?.region.id, "reg-b");
+  assert.equal(match?.behavior.system.scale, 0.8);
+});
+
+test("handlePreCreateToken scales new tokens and restores dimensions on cross-mode paste", () => {
+  // Gridless scene -> dimensions mode; at y=200 (horizon) scale=0.5
+  const gridlessScene = createMockScene({ gridType: 0 });
+  const doc = createMockTokenDoc(gridlessScene, { x: 450, y: 150, width: 1, height: 1 }); // center y=200
+  handlePreCreateToken(doc, {}, {});
+  assert.equal(doc.width, 0.5);
+  assert.equal(doc.height, 0.5);
+  assert.equal(doc.x, 475);
+  assert.equal(doc.y, 175);
+  assert.equal(doc.sort, 200);
+  assert.equal(doc.flags.proscenium.base.width, 1);
+
+  // Cross-mode copy & paste onto gridded scene (texture mode): restores base 1x1 footprint
+  const griddedScene = createMockScene({ gridType: 1 });
+  const pasteData = [{ flags: { proscenium: { base: { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 } } } }];
+  handlePasteTokenData(pasteData, { cut: false });
+  assert.equal(pasteData[0].flags.proscenium._pasted, true);
+
+  const pastedDoc = createMockTokenDoc(griddedScene, {
+    x: 475,
+    y: 775,
+    width: 0.5,
+    height: 0.5,
+    flags: pasteData[0].flags
+  }); // center (500, 800) -> foreground scale=1.5
+  handlePreCreateToken(pastedDoc, pasteData[0], {});
+  assert.equal(pastedDoc.width, 1);
+  assert.equal(pastedDoc.height, 1);
+  assert.equal(pastedDoc.texture.scaleX, 1.5);
+  assert.equal(pastedDoc.texture.scaleY, 1.5);
+  assert.equal(pastedDoc.flags.proscenium._pasted, undefined);
+});
+
+test("prepareTokenPerspectiveUpdate updates waypoints, preserves feet on TokenConfig resize, and avoids movement on texture-only edit", () => {
+  const scene = createMockScene({ gridType: 0, proscenium: { anchorMode: "feet" } });
+  const doc = createMockTokenDoc(scene, {
+    x: 450,
+    y: 400, // feet at (500, 500) -> mid scale 1.0
+    width: 1,
+    height: 1,
+    flags: { proscenium: { base: { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 } } }
+  });
+
+  // 1. TokenConfig resize via waypoint (width=2, height=2) keeps feet pinned at (500, 500)
+  const resizeChanges = {};
+  const resizeOptions = {
+    movement: {
+      [doc.id]: {
+        method: "config",
+        waypoints: [{ x: 450, y: 400, width: 2, height: 2 }]
+      }
+    }
+  };
+  prepareTokenPerspectiveUpdate(doc, resizeChanges, resizeOptions);
+  const wp = resizeOptions.movement[doc.id].waypoints[0];
+  assert.equal(wp.width, 2);
+  assert.equal(wp.height, 2);
+  assert.equal(wp.x, 400); // center x = 500 - 100 = 400
+  assert.equal(wp.y, 300); // feet y = 500 - 200 = 300
+  assert.equal(resizeChanges.flags.proscenium.base.width, 2);
+
+  // 2. Mirroring only texture.scaleX in dimensions mode must NOT inject x/y/width/height
+  const mirrorChanges = { texture: { scaleX: -1 } };
+  const mirrorOptions = {};
+  prepareTokenPerspectiveUpdate(doc, mirrorChanges, mirrorOptions);
+  assert.equal("x" in mirrorChanges, false);
+  assert.equal("width" in mirrorChanges, false);
+  assert.equal(mirrorChanges.texture.scaleX, -1);
+  assert.equal(mirrorChanges.flags.proscenium.base.scaleX, -1);
+});
+
+test("applyPreviewPerspective ignores config previews and has zero drift on creation rotation ticks", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const doc = createMockTokenDoc(scene, { x: 450, y: 150, width: 1, height: 1 }); // center (500, 200) -> scale 0.5
+
+  // Config preview must be completely untouched
+  const configPreview = { isPreview: true, _previewType: "config", document: doc };
+  const configFlags = { refreshSize: true };
+  applyPreviewPerspective(configPreview, configFlags);
+  assert.equal(doc.width, 1);
+
+  // Creation preview scales on first frame and stays rock-steady on subsequent rotation ticks
+  const creationPreview = { isPreview: true, _previewType: "creation", document: doc };
+  const flags1 = { refreshPosition: true };
+  applyPreviewPerspective(creationPreview, flags1);
+  assert.equal(doc.width, 0.5);
+  assert.equal(doc.x, 475);
+  assert.equal(doc.y, 175);
+  assert.equal(flags1.refreshSize, true);
+
+  const flags2 = { refreshRotation: true };
+  applyPreviewPerspective(creationPreview, flags2);
+  assert.equal(doc.width, 0.5);
+  assert.equal(doc.x, 475);
+  assert.equal(doc.y, 175);
+  assert.equal(flags2.refreshSize, undefined);
+});

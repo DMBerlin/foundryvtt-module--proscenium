@@ -5,6 +5,7 @@ import { getSceneConfig, recalculateSceneTokens, resetSceneTokens } from "./toke
 
 const TEMPLATE_PATH = `modules/${MODULE_ID}/templates/scene-depth-tab.hbs`;
 const unsavedSceneFormState = new WeakMap();
+const boundSubmitForms = new WeakSet();
 
 /**
  * Extract current Proscenium fields from an open SceneConfig form.
@@ -83,21 +84,31 @@ export async function injectSceneConfigTab(app, element) {
     return;
   }
 
-  // Persist unsaved Proscenium draft across full SceneConfig re-renders
-  const captureDraft = () => {
-    const draft = {};
-    for ( const input of tabPanel.querySelectorAll(`[name^="flags.${MODULE_ID}."]`) ) {
-      const key = input.name.slice(`flags.${MODULE_ID}.`.length);
-      if ( input.type === "checkbox" ) draft[key] = input.checked;
-      else if ( input.type === "number" || input.type === "range" ) draft[key] = Number(input.value);
-      else draft[key] = input.value;
+  // Persist only actually edited Proscenium inputs across full SceneConfig re-renders
+  const captureField = event => {
+    const input = event.target;
+    if ( !input?.name?.startsWith(`flags.${MODULE_ID}.`) ) return;
+    const key = input.name.slice(`flags.${MODULE_ID}.`.length);
+    const draft = unsavedSceneFormState.get(app) ?? {};
+    if ( input.type === "checkbox" ) {
+      draft[key] = input.checked;
+    } else if ( input.type === "number" || input.type === "range" ) {
+      if ( input.value === "" ) return;
+      const parsed = Number(input.value);
+      if ( !Number.isFinite(parsed) ) return;
+      draft[key] = parsed;
+    } else {
+      draft[key] = input.value;
     }
     unsavedSceneFormState.set(app, draft);
   };
 
-  tabPanel.addEventListener("input", captureDraft);
-  tabPanel.addEventListener("change", captureDraft);
-  app.form?.addEventListener("submit", () => unsavedSceneFormState.delete(app), { once: true });
+  tabPanel.addEventListener("input", captureField);
+  tabPanel.addEventListener("change", captureField);
+  if ( app.form && !boundSubmitForms.has(app.form) ) {
+    boundSubmitForms.add(app.form);
+    app.form.addEventListener("submit", () => unsavedSceneFormState.delete(app));
+  }
 
   // Sync range slider value readout
   const rangeInput = tabPanel.querySelector("input[data-proscenium-range]");

@@ -104,22 +104,24 @@ const ALL_MODE_SPECIFIC_FIELDS = [
 
 /**
  * Toggle visibility of mode-specific fields inside RegionBehaviorConfig for Depth Zone behaviors.
+ * @param {ApplicationV2|null|undefined} app
  * @param {HTMLElement} element
  */
-export function syncDepthZoneConfigFields(element) {
+export function syncDepthZoneConfigFields(app, element) {
   if ( !element ) return;
   const modeSelect = element.querySelector('select[name="system.mode"]');
   if ( !modeSelect ) return;
 
-  const updateVisibility = () => {
+  const updateVisibility = (resize = false) => {
     const activeSet = MODE_FIELD_MAP[modeSelect.value] ?? MODE_FIELD_MAP[ZONE_MODES.FIXED];
     for ( const fieldName of ALL_MODE_SPECIFIC_FIELDS ) {
       const input = element.querySelector(`[name="${fieldName}"]`);
       const group = input?.closest(".form-group");
       if ( group ) group.hidden = !activeSet.has(fieldName);
     }
+    if ( resize ) app?.setPosition?.({ height: "auto" });
   };
 
-  updateVisibility();
-  modeSelect.addEventListener("change", updateVisibility);
+  updateVisibility(false);
+  modeSelect.addEventListener("change", () => updateVisibility(true));
 }

@@ -5,6 +5,7 @@ import { clearSceneConfigDraft, injectSceneConfigTab } from "./scene-config.mjs"
 import {
   applyPreviewPerspective,
   getSceneConfig,
+  handlePasteTokenData,
   handlePreCreateToken,
   prepareTokenPerspectiveUpdate,
   recalculateSceneTokens,
@@ -52,8 +53,9 @@ Hooks.once("init", () => {
   CONFIG.RegionBehavior.typeIcons[DEPTH_ZONE_KEY] = "fa-solid fa-layer-group";
 });
 
-Hooks.once("setup", () => {
-  // Extend active system/core TokenDocument & Token classes cleanly after all `init` hooks run.
+// Register TokenDocument subclass during `i18nInit` (after all system/module `init` hooks,
+// and BEFORE `Game#setupGame` -> `initializeDocuments()` freezes `Scene.hierarchy`!).
+Hooks.once("i18nInit", () => {
   const BaseTokenDocument = CONFIG.Token.documentClass;
   if ( BaseTokenDocument && !BaseTokenDocument._prosceniumWrapped ) {
     class ProsceniumTokenDocument extends BaseTokenDocument {
@@ -67,7 +69,10 @@ Hooks.once("setup", () => {
     }
     CONFIG.Token.documentClass = ProsceniumTokenDocument;
   }
+});
 
+// Register Token placeable subclass during `setup` (before `Game#initializeCanvas()`).
+Hooks.once("setup", () => {
   const BaseToken = CONFIG.Token.objectClass;
   if ( BaseToken && !BaseToken._prosceniumWrapped ) {
     class ProsceniumToken extends BaseToken {
@@ -135,8 +140,13 @@ Hooks.on("closeSceneConfig", app => {
 // Dynamically show/hide mode-specific fields in RegionBehaviorConfig
 Hooks.on("renderRegionBehaviorConfig", (app, element) => {
   if ( app?.document?.type === DEPTH_ZONE_KEY ) {
-    syncDepthZoneConfigFields(element);
+    syncDepthZoneConfigFields(app, element);
   }
+});
+
+// Mark copy-pasted tokens so `preCreateToken` can preserve cursor-centered placement
+Hooks.on("pasteToken", (_objects, data, options) => {
+  handlePasteTokenData(data, options);
 });
 
 // Token creation hook (initial perspective + base capture)

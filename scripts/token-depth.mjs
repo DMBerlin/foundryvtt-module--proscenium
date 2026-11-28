@@ -60,9 +60,10 @@ export function getBaseTokenMetrics(tokenDoc) {
  */
 export function findActiveDepthZone(scene, point, elevation = 0, levelId = null) {
   if ( !scene?.regions?.size ) return null;
+  const activeCanvas = globalThis.canvas;
   const effectiveLevelId = levelId
     ?? scene.activeLevel?.id
-    ?? (canvas?.scene?.id === scene.id ? canvas.level?.id : null);
+    ?? (activeCanvas?.scene?.id === scene.id ? activeCanvas.level?.id : null);
 
   let best = null;
   let bestPriority = -Infinity;
@@ -130,7 +131,8 @@ export function resolveScaleAtAnchor(scene, anchor, elevation = 0, levelId = nul
 function getSceneGridMetrics(scene) {
   const sizeX = Math.max(1, Number(scene?.grid?.sizeX ?? scene?.grid?.size ?? 100));
   const sizeY = Math.max(1, Number(scene?.grid?.sizeY ?? scene?.grid?.size ?? 100));
-  const isGridless = scene?.grid?.type === CONST.GRID_TYPES.GRIDLESS;
+  const gridlessType = globalThis.CONST?.GRID_TYPES?.GRIDLESS ?? 0;
+  const isGridless = scene?.grid?.type === gridlessType;
   return { sizeX, sizeY, isGridless };
 }
 
@@ -154,10 +156,45 @@ function getPixelSizeForDimensions(tokenDoc, width, height, gridMetrics) {
  * Build a ForcedDeletion operator (Foundry v14+) or fallback null for unsetting a flag.
  */
 function createForcedDeletion() {
-  if ( foundry?.data?.operators?.ForcedDeletion ) {
-    return new foundry.data.operators.ForcedDeletion();
+  if ( globalThis.foundry?.data?.operators?.ForcedDeletion ) {
+    return new globalThis.foundry.data.operators.ForcedDeletion();
   }
   return null;
+}
+
+/**
+ * Safely set a nested property on a plain object (works in both Foundry and Node tests).
+ * @param {object} obj
+ * @param {string} path
+ * @param {any} value
+ */
+function setNestedProperty(obj, path, value) {
+  if ( globalThis.foundry?.utils?.setProperty ) {
+    globalThis.foundry.utils.setProperty(obj, path, value);
+    return;
+  }
+  const parts = path.split(".");
+  let cur = obj;
+  for ( let i = 0; i < parts.length - 1; i++ ) {
+    const key = parts[i];
+    if ( !cur[key] || typeof cur[key] !== "object" ) cur[key] = {};
+    cur = cur[key];
+  }
+  cur[parts[parts.length - 1]] = value;
+}
+
+/**
+ * Mark pasted token data during `pasteToken` so `preCreateToken` knows the token came from Copy & Paste.
+ * @param {object[]} data
+ * @param {{cut?: boolean}} [options]
+ */
+export function handlePasteTokenData(data, { cut = false } = {}) {
+  if ( cut || !Array.isArray(data) ) return;
+  for ( const item of data ) {
+    if ( item?.flags?.[MODULE_ID]?.base ) {
+      setNestedProperty(item, `flags.${MODULE_ID}._pasted`, true);
+    }
+  }
 }
 
 /**
@@ -173,6 +210,11 @@ export function handlePreCreateToken(tokenDoc, data, options) {
   if ( !config.enabled ) return;
 
   const hadStoredBase = Boolean(tokenDoc.getFlag?.(MODULE_ID, "base") ?? data?.flags?.[MODULE_ID]?.base);
+  const isPasted = Boolean(
+    options?.isPaste
+    || tokenDoc.getFlag?.(MODULE_ID, "_pasted")
+    || data?.flags?.[MODULE_ID]?._pasted
+  );
   const base = getBaseTokenMetrics(tokenDoc);
   const grid = getSceneGridMetrics(scene);
   const scalingTarget = resolveEffectiveScalingTarget(config.scalingMode, grid.isGridless);
@@ -182,8 +224,8 @@ export function handlePreCreateToken(tokenDoc, data, options) {
   const currentRect = { x: tokenDoc._source.x, y: tokenDoc._source.y, widthPx, heightPx };
 
   // When pasting an already-scaled token in feet mode, Foundry centers the paste at the cursor;
-  // use center for initial placement so the pasted token lands at the cursor before feet-anchoring.
-  const effectiveAnchorMode = (hadStoredBase && options?.isPaste && config.anchorMode === "feet")
+  // use center for initial placement so the pasted token lands at the cursor.
+  const effectiveAnchorMode = (hadStoredBase && isPasted && config.anchorMode === "feet")
     ? "center"
     : config.anchorMode;
 
@@ -216,13 +258,31 @@ export function handlePreCreateToken(tokenDoc, data, options) {
       scaleY: transform.scaleY
     }
   };
+
   if ( scalingTarget === "dimensions" ) {
     update.x = transform.x;
     update.y = transform.y;
     update.width = transform.width;
     update.height = transform.height;
+  } else if (
+    hadStoredBase
+    && (tokenDoc._source.width !== base.width || tokenDoc._source.height !== base.height)
+  ) {
+    // Cross-mode paste (e.g., copied in dimensions mode, pasted into texture mode):
+    // restore base token footprint centered at the anchor.
+    const { widthPx: baseW, heightPx: baseH } = getPixelSize(base.width, base.height);
+    update.width = base.width;
+    update.height = base.height;
+    update.x = roundTo(anchor.x - (baseW / 2), 2);
+    update.y = effectiveAnchorMode === "feet"
+      ? roundTo(anchor.y - baseH, 2)
+      : roundTo(anchor.y - (baseH / 2), 2);
   }
+
   if ( config.autoSort ) update.sort = transform.sort;
+  if ( isPasted && tokenDoc._source?.flags?.[MODULE_ID] ) {
+    delete tokenDoc._source.flags[MODULE_ID]._pasted;
+  }
   tokenDoc.updateSource(update);
 }
 
@@ -247,7 +307,6 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
 
   const movementEntry = options?.movement?.[tokenDoc.id];
   const hasWaypoints = Array.isArray(movementEntry?.waypoints) && movementEntry.waypoints.length > 0;
-  const isConfigMove = (movementEntry?.method === "config") || (options?.method === "config");
   const lastWaypoint = hasWaypoints ? movementEntry.waypoints.at(-1) : null;
 
   const positionChanged = hasWaypoints
@@ -257,13 +316,13 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
     || ("level" in changed);
 
   const directDimEdited = ("width" in changed) || ("height" in changed);
-  const configWaypointDimEdited = Boolean(
-    isConfigMove && lastWaypoint && (
+  const waypointDimEdited = Boolean(
+    lastWaypoint && (
       (lastWaypoint.width !== undefined && lastWaypoint.width !== tokenDoc._source.width)
       || (lastWaypoint.height !== undefined && lastWaypoint.height !== tokenDoc._source.height)
     )
   );
-  const dimensionEdited = directDimEdited || configWaypointDimEdited;
+  const dimensionEdited = directDimEdited || waypointDimEdited;
   const textureScaleEdited = Boolean(
     changed.texture && (("scaleX" in changed.texture) || ("scaleY" in changed.texture))
   );
@@ -271,7 +330,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
 
   if ( sortEdited ) {
     base = { ...base, sort: Math.round(Number(changed.sort)) };
-    foundry.utils.setProperty(changed, `flags.${MODULE_ID}.base`, base);
+    setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }
 
   // Translate explicit GM/API size or texture-scale edits into updated unscaled base metrics
@@ -288,10 +347,10 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
     const safeScale = Math.max(SCALE_BOUNDS.MIN, scale);
 
     base = { ...base };
-    const editedW = configWaypointDimEdited && lastWaypoint.width !== undefined
+    const editedW = waypointDimEdited && lastWaypoint.width !== undefined
       ? lastWaypoint.width
       : ("width" in changed ? changed.width : undefined);
-    const editedH = configWaypointDimEdited && lastWaypoint.height !== undefined
+    const editedH = waypointDimEdited && lastWaypoint.height !== undefined
       ? lastWaypoint.height
       : ("height" in changed ? changed.height : undefined);
 
@@ -319,9 +378,9 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
         ? roundTo(sign * clampNumber(Math.abs(raw) / safeScale, SCALE_BOUNDS.MIN, 100), 4)
         : raw;
     }
-    foundry.utils.setProperty(changed, `flags.${MODULE_ID}.base`, base);
+    setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   } else if ( positionChanged && !tokenDoc.getFlag?.(MODULE_ID, "base") ) {
-    foundry.utils.setProperty(changed, `flags.${MODULE_ID}.base`, base);
+    setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }
 
   if ( !positionChanged && !dimensionEdited && !textureScaleEdited ) return;
@@ -329,8 +388,9 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   let finalTransform = null;
   if ( hasWaypoints ) {
     for ( const wp of movementEntry.waypoints ) {
-      const wpW = wp.width ?? tokenDoc._source.width;
-      const wpH = wp.height ?? tokenDoc._source.height;
+      // On resize waypoints, use the pre-resize _source width/height to preserve the token's anchor (especially feet)
+      const wpW = waypointDimEdited ? tokenDoc._source.width : (wp.width ?? tokenDoc._source.width);
+      const wpH = waypointDimEdited ? tokenDoc._source.height : (wp.height ?? tokenDoc._source.height);
       const { widthPx, heightPx } = getPixelSize(wpW, wpH);
       const rect = {
         x: wp.x ?? tokenDoc._source.x,
@@ -369,8 +429,9 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   } else {
     const targetX = changed.x ?? tokenDoc._source.x;
     const targetY = changed.y ?? tokenDoc._source.y;
-    const targetW = changed.width ?? tokenDoc._source.width;
-    const targetH = changed.height ?? tokenDoc._source.height;
+    // Use pre-resize _source dimensions when resizing so feet/center anchor remains pinned
+    const targetW = directDimEdited ? tokenDoc._source.width : (changed.width ?? tokenDoc._source.width);
+    const targetH = directDimEdited ? tokenDoc._source.height : (changed.height ?? tokenDoc._source.height);
     const targetElev = changed.elevation ?? tokenDoc._source.elevation ?? 0;
     const targetLevel = changed.level ?? tokenDoc._source.level ?? null;
     const { widthPx, heightPx } = getPixelSize(targetW, targetH);
@@ -390,7 +451,8 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
       sortOffset
     });
 
-    if ( scalingTarget === "dimensions" ) {
+    // Only write movement fields when position or dimensions actually changed (prevents texture-only edits from triggering movement)
+    if ( scalingTarget === "dimensions" && (positionChanged || dimensionEdited) ) {
       changed.x = finalTransform.x;
       changed.y = finalTransform.y;
       changed.width = finalTransform.width;
@@ -398,8 +460,8 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
     }
   }
 
-  foundry.utils.setProperty(changed, "texture.scaleX", finalTransform.scaleX);
-  foundry.utils.setProperty(changed, "texture.scaleY", finalTransform.scaleY);
+  setNestedProperty(changed, "texture.scaleX", finalTransform.scaleX);
+  setNestedProperty(changed, "texture.scaleY", finalTransform.scaleY);
   if ( config.autoSort ) changed.sort = finalTransform.sort;
 
   // Ensure texture scale animates in sync with token movement in v14
@@ -451,21 +513,22 @@ export function applyPreviewPerspective(token, flags) {
       rawElev = dest.elevation ?? origDoc._source.elevation ?? 0;
       rawLevel = dest.level ?? origDoc._source.level ?? null;
     } else {
+      // Keep x/y and w/h in the same coordinate frame to prevent drift on non-move refreshes
       rawX = token.document.x;
       rawY = token.document.y;
-      rawW = origDoc._source.width;
-      rawH = origDoc._source.height;
+      rawW = token.document.width;
+      rawH = token.document.height;
       rawElev = token.document.elevation ?? 0;
       rawLevel = token.document.level ?? null;
     }
   } else {
-    // Creation preview (e.g., TokenLayer#placeTokens)
+    // Creation preview (e.g., TokenLayer#placeTokens): capture unscaled base once, then read matching x/y/w/h
     token._prosceniumCreationBase ??= getBaseTokenMetrics(token.document);
     base = token._prosceniumCreationBase;
     rawX = token.document.x;
     rawY = token.document.y;
-    rawW = base.width;
-    rawH = base.height;
+    rawW = token.document.width;
+    rawH = token.document.height;
     rawElev = token.document.elevation ?? 0;
     rawLevel = token.document.level ?? null;
   }
@@ -488,6 +551,14 @@ export function applyPreviewPerspective(token, flags) {
     sortOffset
   });
 
+  const posChanged = scalingTarget === "dimensions"
+    && (token.document.x !== transform.x || token.document.y !== transform.y);
+  const sizeChanged = scalingTarget === "dimensions"
+    && (token.document.width !== transform.width || token.document.height !== transform.height);
+  const texChanged = token.document.texture.scaleX !== transform.scaleX
+    || token.document.texture.scaleY !== transform.scaleY;
+  const sortChanged = config.autoSort && token.document.sort !== transform.sort;
+
   if ( scalingTarget === "dimensions" ) {
     token.document.x = transform.x;
     token.document.y = transform.y;
@@ -500,18 +571,24 @@ export function applyPreviewPerspective(token, flags) {
     token.document.sort = transform.sort;
   }
 
-  // Ensure all dependent visual elements refresh in this native _applyRenderFlags pass
-  flags.refreshPosition = true;
-  flags.refreshSize = true;
-  flags.refreshShape = true;
-  flags.refreshBorder = true;
-  flags.refreshBars = true;
-  flags.refreshEffects = true;
-  flags.refreshNameplate = true;
-  flags.refreshTarget = true;
-  flags.refreshTooltip = true;
-  flags.refreshVisibility = true;
-  flags.refreshState = true;
+  // Only set dependent render flags when geometry/scale/sort actually changed
+  if ( posChanged || sizeChanged ) {
+    flags.refreshPosition = true;
+    flags.refreshSize = true;
+    flags.refreshShape = true;
+    flags.refreshBorder = true;
+    flags.refreshBars = true;
+    flags.refreshEffects = true;
+    flags.refreshNameplate = true;
+    flags.refreshTarget = true;
+    flags.refreshTooltip = true;
+    flags.refreshVisibility = true;
+  } else if ( texChanged ) {
+    flags.refreshSize = true;
+  }
+  if ( sortChanged ) {
+    flags.refreshState = true;
+  }
 }
 
 /**
@@ -591,6 +668,7 @@ export async function recalculateSceneTokens(scene, { duration = 200, configOver
   if ( !updates.length ) return 0;
   await scene.updateEmbeddedDocuments("Token", updates, {
     prosceniumSkip: true,
+    action: "displace",
     method: "config",
     autoRotate: false,
     showRuler: false,
@@ -656,6 +734,7 @@ export async function resetSceneTokens(scene, { duration = 200 } = {}) {
   if ( !updates.length ) return 0;
   await scene.updateEmbeddedDocuments("Token", updates, {
     prosceniumSkip: true,
+    action: "displace",
     method: "config",
     autoRotate: false,
     showRuler: false,
