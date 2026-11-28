@@ -451,10 +451,36 @@ test("a native Undo of a move teleports back verbatim and drops the snapshot if 
   assert.equal(changed.sort, 3);
   assert.equal(changed.texture.scaleX, 1);
 
-  const vetoed = { sort: 3, texture: { scaleX: 1, scaleY: 1 } };
+  // A snapshot taken before the namespace existed deletes it whole, and it also rewinds the movement history
+  const namespaceDeletion = new (class ForcedDeletion {})();
+  const vetoed = { sort: 3, texture: { scaleX: 1, scaleY: 1 }, flags: { proscenium: namespaceDeletion }, _movementHistory: [] };
   reconcileTokenPerspectiveUpdate(doc, vetoed, prepareTokenPerspectiveUpdate(doc, vetoed, makeOptions()));
   assert.equal("sort" in vetoed, false);
   assert.equal(vetoed.texture.scaleX, undefined);
+  assert.equal("proscenium" in vetoed.flags, false);
+  assert.equal("_movementHistory" in vetoed, false);
+});
+
+test("revertRecordedMovement keeps the recorded geometry and rescales the artwork for it", () => {
+  const scene = createMockScene({ gridType: 1, proscenium: { autoSort: true } });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 750, texture: { scaleX: 1.4, scaleY: 1.4 }, flags: { proscenium: { base } } });
+  // Core: direct movement fields plus the truncated history, flagged isUndo, with no explicit waypoint
+  const rewind = () => ({ x: 450, y: 150, width: 1, height: 1, action: "displace", _movementHistory: [] });
+  const changed = rewind();
+  const state = prepareTokenPerspectiveUpdate(doc, changed, { isUndo: true, diff: false });
+  assert.equal(changed.y, 150);
+  assert.ok(changed.texture.scaleX < 1, `expected background scale, got ${changed.texture.scaleX}`);
+  assert.ok(Number.isFinite(changed.sort));
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.ok(changed.texture.scaleX < 1);
+
+  const vetoed = rewind();
+  const vetoState = prepareTokenPerspectiveUpdate(doc, vetoed, { isUndo: true, diff: false });
+  for ( const k of ["x", "y", "width", "height"] ) delete vetoed[k];
+  reconcileTokenPerspectiveUpdate(doc, vetoed, vetoState);
+  assert.equal(vetoed.texture.scaleX, undefined);
+  assert.equal("_movementHistory" in vetoed, false);
 });
 
 test("a movement resumed after a Region checkpoint is not rescaled and carries its pending resize", () => {

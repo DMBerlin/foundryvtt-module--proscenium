@@ -347,11 +347,15 @@ export function releaseInjectedMovement(options, tokenId, state) {
  */
 function revertRestoreTransition(changed) {
   const flags = changed.flags?.[MODULE_ID];
-  if ( flags ) {
+  // An Undo snapshot deletes the whole namespace (a ForcedDeletion) when the forward update created it
+  if ( flags && (Object.getPrototypeOf(flags) !== Object.prototype) ) delete changed.flags[MODULE_ID];
+  else if ( flags ) {
     delete flags.exclude;
     delete flags.base;
   }
   delete changed[`flags.${MODULE_ID}.base`];
+  // A rewound movement history must not outlive the movement it rewinds
+  delete changed._movementHistory;
   if ( changed.texture ) {
     delete changed.texture.scaleX;
     delete changed.texture.scaleY;
@@ -564,8 +568,36 @@ function prepareUndo(tokenDoc, changed, options) {
     setNestedProperty(changed, `flags.${MODULE_ID}.exclude`, createForcedDeletion());
   }
   const origin = options.movement?.[tokenDoc.id]?.waypoints?.at(-1);
-  if ( !origin ) return null;
-  return createRestoreState(tokenDoc, origin, { notifyKey: restoresBase ? UNDO_VETOED_KEY : null });
+  if ( origin ) return createRestoreState(tokenDoc, origin, { notifyKey: restoresBase ? UNDO_VETOED_KEY : null });
+  if ( "_movementHistory" in changed ) return prepareRecordedRewind(tokenDoc, changed);
+  return null;
+}
+
+/**
+ * Prepare `TokenDocument#revertRecordedMovement`, which sends the recorded geometry and history but no texture
+ * scale or sort. The recorded geometry is already perspective-adjusted and is kept; the artwork scale and sort
+ * are derived from it so they match the position the token returns to.
+ * @param {TokenDocument} tokenDoc
+ * @param {object} changed
+ */
+function prepareRecordedRewind(tokenDoc, changed) {
+  const scene = tokenDoc.parent;
+  const config = getSceneConfig(scene);
+  if ( !config.enabled || isTokenExcluded(tokenDoc) || !tokenDoc.getFlag?.(MODULE_ID, "base") ) return null;
+  const ctx = createTransformContext(tokenDoc, scene, config);
+  const src = tokenDoc._source;
+  const transform = computeTokenTransformAt(ctx, getBaseTokenMetrics(tokenDoc), {
+    x: changed.x ?? src.x,
+    y: changed.y ?? src.y,
+    width: changed.width ?? src.width,
+    height: changed.height ?? src.height,
+    elevation: changed.elevation ?? src.elevation ?? 0,
+    level: changed.level ?? src.level ?? null
+  });
+  setNestedProperty(changed, "texture.scaleX", transform.scaleX);
+  setNestedProperty(changed, "texture.scaleY", transform.scaleY);
+  if ( config.autoSort ) changed.sort = transform.sort;
+  return createRestoreState(tokenDoc, changed, { notifyKey: null });
 }
 
 /**
