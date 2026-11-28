@@ -1,7 +1,10 @@
 # Makefile — Proscenium (Foundry VTT v14+)
+#
+# Usage: `make` (or `make help`) lists available targets.
+#        Overridable variables: FOUNDRY_DATA, FOUNDRY_APP.
 
 FOUNDRY_MODULE := proscenium
-FOUNDRY_APP    ?= /Users/daniel/Documents/FoundryVTT/FoundryVTT-14.370
+FOUNDRY_APP    ?= $(HOME)/FoundryVTT
 FOUNDRY_DATA   ?= $(HOME)/Library/Application Support/FoundryVTT/Data
 DIST_DIR       := $(CURDIR)/dist
 BUNDLE_DIR     := $(DIST_DIR)/$(FOUNDRY_MODULE)
@@ -9,7 +12,7 @@ BUNDLE_ZIP     := $(DIST_DIR)/$(FOUNDRY_MODULE).zip
 
 .DEFAULT_GOAL := help
 
-.PHONY: help check test bundle link deploy unlink start-foundry clean
+.PHONY: help check test package bundle link deploy unlink start-foundry clean
 
 help: ## Show available commands
 	@echo "Proscenium — Foundry VTT v14+ Module"
@@ -26,15 +29,18 @@ check: ## Validate module.json, i18n key parity, JS syntax, and unit tests
 		pt=flat(json.load(open("lang/pt-BR.json"))); \
 		assert en==pt, f"i18n mismatch: en-pt={en-pt}, pt-en={pt-en}"; \
 		print(f"i18n OK ({len(en)} keys)")'
-	@for f in scripts/*.mjs tests/*.mjs; do node --check "$$f" || exit 1; done
+	@for f in scripts/*.mjs tools/*.mjs tests/*.mjs; do node --check "$$f" || exit 1; done
 	@node --test tests/*.test.mjs
 
 test: check ## Alias for check
 
-bundle: check ## Build clean dist/proscenium and dist/proscenium.zip
+package: ## Build and validate dist/module.zip and dist/module.json for GitHub Release
+	@bash tools/package.sh
+
+bundle: check ## Build clean dist/proscenium and dist/proscenium.zip for manual/local deploy
 	@rm -rf "$(BUNDLE_DIR)" "$(BUNDLE_ZIP)"
 	@mkdir -p "$(BUNDLE_DIR)"
-	@cp -R module.json LICENSE README.md lang scripts styles templates "$(BUNDLE_DIR)/"
+	@cp -R module.json LICENSE README.md CHANGELOG.md lang scripts styles templates "$(BUNDLE_DIR)/"
 	@cp module.json "$(DIST_DIR)/module.json"
 	@cd "$(DIST_DIR)" && zip -rq "$(FOUNDRY_MODULE).zip" "$(FOUNDRY_MODULE)"
 	@echo "Bundle ready: $(BUNDLE_DIR) and $(BUNDLE_ZIP)"
@@ -61,7 +67,8 @@ unlink: ## Remove Proscenium symlink from Foundry Data
 		echo "No symlink found."; \
 	fi
 
-start-foundry: ## Start local Foundry VTT v14.370 server
+start-foundry: ## Start local Foundry VTT server (override FOUNDRY_APP if needed)
+	@test -d "$(FOUNDRY_APP)" || { echo "Foundry app directory not found: $(FOUNDRY_APP) (set FOUNDRY_APP=...)"; exit 1; }
 	@$(MAKE) -C "$(FOUNDRY_APP)" start
 
 clean: ## Remove generated dist artifacts

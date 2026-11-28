@@ -1,0 +1,18 @@
+# Changelog
+
+Mudanças relevantes do módulo **Proscenium**. O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e as versões seguem o [SemVer](https://semver.org/lang/pt-BR/). Cada entrada ocupa uma linha, em português. Cada versão começa com a compatibilidade declarada no `module.json` (Foundry VTT) no momento da release.
+
+<!--
+Não edite as seções de versão à mão.
+- Novas entradas: `node tools/changelog.mjs add <Added|Changed|Fixed|Security|Removed> "<entrada>"`
+- Nova versão: `node tools/changelog.mjs release <x.y.z>` (feito pela skill release).
+-->
+
+## Unreleased
+
+### Added
+
+- Perspectiva de profundidade no eixo Z para cenas *Theater of the Mind* no Foundry VTT v14+, 100% agnóstico a sistema e sem dependências externas.
+- Escala híbrida inteligente (`width`/`height` em cenas Gridless, `texture.scaleX`/`scaleY` em cenas com grid), preservação de tamanho base e espelhamento, ordenação Z automática (`sort`) e preview em tempo real durante o arrasto de tokens.
+- Modo de Calibração Transacional no Canvas com linhas arrastáveis de Fundo e Frente, tokens de referência 1×1 deslizáveis, 3º Token Teste livre com preview de Zonas de Profundidade e HUD flutuante com `Aplicar`/`Salvar`/`Cancelar`/`Esc`.
+- Suporte nativo a Zonas de Profundidade via `RegionBehavior` (`proscenium.depthZone`) com modos Escala Fixa, Gradiente Local e Multiplicador, além de localização completa em `en` e `pt-BR`.
