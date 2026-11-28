@@ -146,9 +146,9 @@ export class CalibrationHud {
     hud.addEventListener("input", this.#onInput);
     hud.addEventListener("change", this.#onChange);
     hud.addEventListener("click", this.#onClick);
-    // These buttons sit outside a form, so the core would treat Space and Enter on them as game keybindings
+    // These controls sit outside a form, so the core would treat Space and Enter on them as game keybindings
     // (Space pauses the game); marking them as focused controls lets the browser activate them instead
-    for ( const button of hud.querySelectorAll("button") ) button.dataset.keyboardFocus = "true";
+    for ( const control of hud.querySelectorAll("button, summary") ) control.dataset.keyboardFocus = "true";
     document.body.appendChild(hud);
     this.#element = hud;
 
