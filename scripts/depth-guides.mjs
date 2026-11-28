@@ -94,7 +94,10 @@ class DepthCalibrationSession {
   #hud = null;
   #dragging = null;
   #saving = false;
-  #tokenSnapshots = new Map();
+  #sessionId = 0;
+  #tokenPreviewContainer = null;
+  #tokenPreviewSprites = new Map();
+  #hiddenTokenMeshes = new Set();
 
   get active() {
     return this.#active;
@@ -126,6 +129,7 @@ class DepthCalibrationSession {
     this.close({ restoreSheet: true });
 
     const baseCfg = normalizeSceneConfig(seedConfig ?? getSceneConfig(targetScene));
+    this.#sessionId += 1;
     this.#active = true;
     this.#scene = targetScene;
     this.#ownerSheet = ownerSheet ?? null;
@@ -138,7 +142,6 @@ class DepthCalibrationSession {
     this.#extraShape = EXTRA_SHAPES.RECTANGLE;
 
     this.#resetStandInPositions();
-    this.#captureSceneTokenSnapshots();
 
     if ( this.#ownerSheet && typeof this.#ownerSheet.minimize === "function" ) {
       this.#ownerSheet.minimize();
@@ -175,21 +178,21 @@ class DepthCalibrationSession {
   }
 
   /**
-   * Close and tear down all PIXI graphics, DOM HUD, and event listeners.
-   * @param {{restoreSheet?: boolean, restoreTokens?: boolean}} [options]
+   * Close and tear down all PIXI graphics, preview sprites, DOM HUD, and event listeners.
+   * @param {{restoreSheet?: boolean}} [options]
    */
-  close({ restoreSheet = true, restoreTokens = true } = {}) {
+  close({ restoreSheet = true } = {}) {
     const sheetToRestore = restoreSheet ? this.#ownerSheet : null;
 
     this.#endDrag();
     window.removeEventListener("keydown", this.#onKeyDown, true);
-    if ( restoreTokens ) this.#restoreSceneTokens();
-    else this.#tokenSnapshots.clear();
+    this.#clearTokenPreviews();
 
     if ( this.#container ) {
       this.#container.destroy({ children: true });
       this.#container = null;
     }
+    this.#tokenPreviewContainer = null;
     this.#graphics = null;
     this.#farHandle = null;
     this.#nearHandle = null;
@@ -265,16 +268,21 @@ class DepthCalibrationSession {
     }
 
     this.#saving = true;
+    const sessionId = this.#sessionId;
     const saveBtn = this.#hud?.querySelector('[data-action="confirm"]');
     if ( saveBtn ) saveBtn.disabled = true;
 
     try {
-      await this.#scene.update(updateData);
-      ui.notifications.info(game.i18n.localize("PROSCENIUM.Notifications.SavedCalibration"));
-      // Keep the already-previewed token visuals in place while updateScene persists them (no flicker)
-      this.close({ restoreSheet: false, restoreTokens: false });
+      const updated = await this.#scene.update(updateData);
+      // Guard against a session that was closed/reopened while awaiting persistence
+      if ( this.#sessionId !== sessionId || !this.#active ) return;
+      if ( updated ) {
+        ui.notifications.info(game.i18n.localize("PROSCENIUM.Notifications.SavedCalibration"));
+      }
+      this.close({ restoreSheet: false });
     } catch(err) {
       console.error(`${MODULE_ID} | Calibration save failed:`, err);
+      if ( this.#sessionId !== sessionId || !this.#active ) return;
       ui.notifications.error(game.i18n.localize("PROSCENIUM.Notifications.SaveFailed"));
       this.#saving = false;
       if ( saveBtn ) saveBtn.disabled = false;
@@ -304,6 +312,13 @@ class DepthCalibrationSession {
     this.#graphics = new PIXI.Graphics();
     this.#graphics.zIndex = 0;
     this.#container.addChild(this.#graphics);
+
+    this.#tokenPreviewContainer = new PIXI.Container();
+    this.#tokenPreviewContainer.zIndex = 5;
+    this.#tokenPreviewContainer.sortableChildren = true;
+    this.#tokenPreviewContainer.eventMode = "none";
+    this.#tokenPreviewContainer.interactiveChildren = false;
+    this.#container.addChild(this.#tokenPreviewContainer);
 
     this.#midLabel = createCanvasText("", {
       fontFamily: "Signika, sans-serif",
@@ -836,39 +851,18 @@ class DepthCalibrationSession {
     this.#nearHandle.position.set(centerX + handleOffset, foregroundPx);
     this.#nearHandle._label.text = `${nearText} — ${nearDisplayScale.toFixed(2)}×`;
 
-    // Live client-side preview on all real tokens placed on the canvas (zero DB writes)
+    // Live isolated sprite preview of real tokens placed on the canvas (zero TokenDocument mutation)
     this.#previewSceneTokens(scalingTarget);
   }
 
   /**
-   * Snapshot immutable pre-calibration `_source` state of all placed tokens on the viewed scene.
-   */
-  #captureSceneTokenSnapshots() {
-    this.#tokenSnapshots.clear();
-    const placeables = canvas?.tokens?.placeables;
-    if ( !Array.isArray(placeables) ) return;
-
-    for ( const token of placeables ) {
-      if ( !token || token.isPreview || token.destroyed || !token.document ) continue;
-      const doc = token.document;
-      const src = doc._source;
-      this.#tokenSnapshots.set(doc.id, {
-        base: getBaseTokenMetrics(doc),
-        x: src.x,
-        y: src.y,
-        width: src.width,
-        height: src.height,
-        elevation: src.elevation ?? 0,
-        level: src.level ?? null
-      });
-    }
-  }
-
-  /**
-   * Apply the current calibration draft locally to all real tokens on the canvas (client-only, zero DB writes).
+   * Render non-interactive PIXI.Sprite previews for all placed tokens on the viewed scene.
+   * Reads live `doc._source` each frame without mutating any live TokenDocument, quadtree,
+   * light/vision source, or in-flight animation.
    * @param {"dimensions"|"texture"} scalingTarget
    */
   #previewSceneTokens(scalingTarget) {
+    if ( !this.#tokenPreviewContainer || this.#tokenPreviewContainer.destroyed ) return;
     const placeables = canvas?.tokens?.placeables;
     if ( !Array.isArray(placeables) || !this.#scene || !this.#draft ) return;
 
@@ -876,42 +870,33 @@ class DepthCalibrationSession {
       sizeX: Math.max(1, Number(this.#scene.grid?.sizeX ?? this.#scene.grid?.size ?? 100)),
       sizeY: Math.max(1, Number(this.#scene.grid?.sizeY ?? this.#scene.grid?.size ?? 100))
     };
+    const seenIds = new Set();
 
     for ( const token of placeables ) {
-      if ( !token || token.isPreview || token.destroyed || !token.document ) continue;
+      if ( !token || token.isPreview || token.destroyed || !token.document || !token.mesh?.texture ) continue;
+      if ( !token.visible ) continue;
       const doc = token.document;
-      let snap = this.#tokenSnapshots.get(doc.id);
-      if ( !snap ) {
-        const src = doc._source;
-        snap = {
-          base: getBaseTokenMetrics(doc),
-          x: src.x,
-          y: src.y,
-          width: src.width,
-          height: src.height,
-          elevation: src.elevation ?? 0,
-          level: src.level ?? null
-        };
-        this.#tokenSnapshots.set(doc.id, snap);
-      }
+      const src = doc._source;
+      seenIds.add(doc.id);
 
+      const base = getBaseTokenMetrics(doc);
       const getPixelSize = (w, h) => typeof doc.getSize === "function"
         ? { widthPx: doc.getSize({ width: w, height: h }).width, heightPx: doc.getSize({ width: w, height: h }).height }
         : { widthPx: w * gridSize.sizeX, heightPx: h * gridSize.sizeY };
 
-      const { widthPx, heightPx } = getPixelSize(snap.width, snap.height);
-      const currentRect = { x: snap.x, y: snap.y, widthPx, heightPx };
+      const { widthPx, heightPx } = getPixelSize(src.width, src.height);
+      const currentRect = { x: src.x, y: src.y, widthPx, heightPx };
       const anchor = getAnchorPoint(currentRect, this.#draft.anchorMode);
       const { scale, sortOffset, inverted } = resolveScaleAtAnchor(
         this.#scene,
         anchor,
-        snap.elevation,
-        snap.level,
+        src.elevation ?? 0,
+        src.level ?? null,
         this.#draft
       );
 
       const transform = computeTokenPerspectiveTransform({
-        base: snap.base,
+        base,
         currentRect,
         gridSize,
         getPixelSize,
@@ -923,58 +908,60 @@ class DepthCalibrationSession {
         sortOffset
       });
 
-      if ( scalingTarget === "dimensions" ) {
-        doc.x = transform.x;
-        doc.y = transform.y;
-        doc.width = transform.width;
-        doc.height = transform.height;
-      } else {
-        doc.x = snap.x;
-        doc.y = snap.y;
-        doc.width = snap.base.width;
-        doc.height = snap.base.height;
-      }
-      doc.texture.scaleX = transform.scaleX;
-      doc.texture.scaleY = transform.scaleY;
-      doc.sort = transform.sort;
+      const targetSize = getPixelSize(transform.width, transform.height);
+      const centerX = transform.x + (targetSize.widthPx / 2);
+      const centerY = transform.y + (targetSize.heightPx / 2);
 
-      token.renderFlags?.set({
-        refreshPosition: true,
-        refreshSize: true,
-        refreshShape: true,
-        refreshState: true
-      });
+      let sprite = this.#tokenPreviewSprites.get(doc.id);
+      if ( !sprite || sprite.destroyed ) {
+        sprite = new PIXI.Sprite(token.mesh.texture);
+        sprite.anchor.set(src.texture?.anchorX ?? 0.5, src.texture?.anchorY ?? 0.5);
+        this.#tokenPreviewContainer.addChild(sprite);
+        this.#tokenPreviewSprites.set(doc.id, sprite);
+      } else if ( sprite.texture !== token.mesh.texture ) {
+        sprite.texture = token.mesh.texture;
+      }
+
+      // Compute fitted sprite dimensions matching TokenMesh contain/scaleX/scaleY
+      const texW = Math.max(1, sprite.texture.width || 1);
+      const texH = Math.max(1, sprite.texture.height || 1);
+      const fitScale = Math.min(targetSize.widthPx / texW, targetSize.heightPx / texH);
+      sprite.position.set(centerX, centerY);
+      sprite.scale.set(fitScale * transform.scaleX, fitScale * transform.scaleY);
+      sprite.angle = src.lockRotation ? 0 : (src.rotation ?? 0);
+      sprite.alpha = (src.hidden ? 0.5 : 1) * (src.alpha ?? 1);
+      sprite.tint = token.mesh.tint ?? 0xffffff;
+      sprite.zIndex = transform.sort;
+
+      // Temporarily hide the unscaled original mesh without touching mesh.visible or document fields
+      if ( token.mesh.renderable ) {
+        token.mesh.renderable = false;
+        this.#hiddenTokenMeshes.add(token.mesh);
+      }
+    }
+
+    // Remove preview sprites for tokens that were deleted or hidden during calibration
+    for ( const [id, sprite] of this.#tokenPreviewSprites.entries() ) {
+      if ( !seenIds.has(id) ) {
+        if ( !sprite.destroyed ) sprite.destroy();
+        this.#tokenPreviewSprites.delete(id);
+      }
     }
   }
 
   /**
-   * Restore all previewed tokens back to their persisted `_source` state (client-only).
+   * Restore original token meshes and dispose isolated preview sprites (zero document mutation).
    */
-  #restoreSceneTokens() {
-    if ( !this.#tokenSnapshots.size ) return;
-    const placeables = canvas?.tokens?.placeables;
-    if ( Array.isArray(placeables) ) {
-      for ( const token of placeables ) {
-        if ( !token || token.isPreview || token.destroyed || !token.document ) continue;
-        const doc = token.document;
-        if ( !this.#tokenSnapshots.has(doc.id) ) continue;
-        const src = doc._source;
-        doc.x = src.x;
-        doc.y = src.y;
-        doc.width = src.width;
-        doc.height = src.height;
-        doc.texture.scaleX = src.texture.scaleX;
-        doc.texture.scaleY = src.texture.scaleY;
-        doc.sort = src.sort;
-        token.renderFlags?.set({
-          refreshPosition: true,
-          refreshSize: true,
-          refreshShape: true,
-          refreshState: true
-        });
-      }
+  #clearTokenPreviews() {
+    for ( const mesh of this.#hiddenTokenMeshes ) {
+      if ( mesh && !mesh.destroyed ) mesh.renderable = true;
     }
-    this.#tokenSnapshots.clear();
+    this.#hiddenTokenMeshes.clear();
+
+    for ( const sprite of this.#tokenPreviewSprites.values() ) {
+      if ( sprite && !sprite.destroyed ) sprite.destroy();
+    }
+    this.#tokenPreviewSprites.clear();
   }
 
   #updateStandInToken(token, x, y, w, h, labelText, uiScale, zoom, shape = "rounded") {
