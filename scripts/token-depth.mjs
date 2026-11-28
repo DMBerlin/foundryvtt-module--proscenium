@@ -162,10 +162,11 @@ export function resolveScaleAtAnchor(scene, anchor, elevation = 0, levelId = nul
     result = { scale: base.scale, sortOffset: 0, inverted: base.inverted, zone: null };
   }
 
+  const resolved = { scale: result.scale, sortOffset: result.sortOffset };
   globalThis.Hooks?.callAll?.(`${MODULE_ID}.resolveScale`, { scene, anchor, elevation, levelId, config, result });
-  const scale = Number(result.scale);
-  result.scale = Number.isFinite(scale) ? clampNumber(scale, SCALE_BOUNDS.MIN, SCALE_BOUNDS.MAX) : base.scale;
-  result.sortOffset = Number.isFinite(Number(result.sortOffset)) ? Number(result.sortOffset) : 0;
+  const isValid = value => (typeof value === "number") && Number.isFinite(value);
+  result.scale = clampNumber(isValid(result.scale) ? result.scale : resolved.scale, SCALE_BOUNDS.MIN, SCALE_BOUNDS.MAX);
+  result.sortOffset = isValid(result.sortOffset) ? result.sortOffset : resolved.sortOffset;
   return result;
 }
 

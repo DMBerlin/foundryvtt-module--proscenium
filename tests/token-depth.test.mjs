@@ -435,6 +435,23 @@ test("resolveScaleAtAnchor lets proscenium.resolveScale listeners adjust and cla
     assert.equal(resolveScaleAtAnchor(scene, { x: 500, y: 500 }).scale, 2);
     listeners.push((name, data) => { data.result.scale = Infinity; });
     assert.equal(resolveScaleAtAnchor(scene, { x: 500, y: 500 }).scale, 1);
+    listeners.length = 0;
+    listeners.push((name, data) => { data.result.scale = 50; });
+    assert.equal(resolveScaleAtAnchor(scene, { x: 500, y: 500 }).scale, 10);
+
+    // Invalid output falls back to the Depth Zone scale, not the scene curve
+    const zoneScene = createMockScene({
+      regions: [{
+        id: "r1",
+        includedInLevel: () => true,
+        testPoint: () => true,
+        behaviors: [{ id: "b1", type: "proscenium.depthZone", disabled: false, system: { mode: "fixed", scale: 2, priority: 0 } }]
+      }]
+    });
+    listeners.length = 0;
+    listeners.push((name, data) => { data.result.scale = Symbol("bad"); data.result.sortOffset = "x"; });
+    const zoned = resolveScaleAtAnchor(zoneScene, { x: 500, y: 500 });
+    assert.equal(zoned.scale, 2);
   } finally {
     delete globalThis.Hooks;
   }
