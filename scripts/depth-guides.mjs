@@ -2,13 +2,15 @@ import { ANCHOR_MODES, CURVE_TYPES, MODULE_ID, SCALE_BOUNDS } from "./constants.
 import {
   clampNumber,
   computeScaleAtY,
+  computeTokenPerspectiveTransform,
+  getAnchorPoint,
   normalizeSceneConfig,
   pixelYToNormalized,
   resolveDepthLinesPixels,
   resolveEffectiveScalingTarget,
   roundTo
 } from "./perspective.mjs";
-import { getSceneConfig, resolveScaleAtAnchor } from "./token-depth.mjs";
+import { getBaseTokenMetrics, getSceneConfig, resolveScaleAtAnchor } from "./token-depth.mjs";
 
 const COLOR_FAR = 0x38bdf8;
 const COLOR_NEAR = 0xf59e0b;
@@ -92,6 +94,7 @@ class DepthCalibrationSession {
   #hud = null;
   #dragging = null;
   #saving = false;
+  #tokenSnapshots = new Map();
 
   get active() {
     return this.#active;
@@ -135,6 +138,7 @@ class DepthCalibrationSession {
     this.#extraShape = EXTRA_SHAPES.RECTANGLE;
 
     this.#resetStandInPositions();
+    this.#captureSceneTokenSnapshots();
 
     if ( this.#ownerSheet && typeof this.#ownerSheet.minimize === "function" ) {
       this.#ownerSheet.minimize();
@@ -172,13 +176,15 @@ class DepthCalibrationSession {
 
   /**
    * Close and tear down all PIXI graphics, DOM HUD, and event listeners.
-   * @param {{restoreSheet?: boolean}} [options]
+   * @param {{restoreSheet?: boolean, restoreTokens?: boolean}} [options]
    */
-  close({ restoreSheet = true } = {}) {
+  close({ restoreSheet = true, restoreTokens = true } = {}) {
     const sheetToRestore = restoreSheet ? this.#ownerSheet : null;
 
     this.#endDrag();
     window.removeEventListener("keydown", this.#onKeyDown, true);
+    if ( restoreTokens ) this.#restoreSceneTokens();
+    else this.#tokenSnapshots.clear();
 
     if ( this.#container ) {
       this.#container.destroy({ children: true });
@@ -265,7 +271,8 @@ class DepthCalibrationSession {
     try {
       await this.#scene.update(updateData);
       ui.notifications.info(game.i18n.localize("PROSCENIUM.Notifications.SavedCalibration"));
-      this.close({ restoreSheet: false });
+      // Keep the already-previewed token visuals in place while updateScene persists them (no flicker)
+      this.close({ restoreSheet: false, restoreTokens: false });
     } catch(err) {
       console.error(`${MODULE_ID} | Calibration save failed:`, err);
       ui.notifications.error(game.i18n.localize("PROSCENIUM.Notifications.SaveFailed"));
@@ -828,6 +835,146 @@ class DepthCalibrationSession {
     this.#nearHandle.scale.set(uiScale);
     this.#nearHandle.position.set(centerX + handleOffset, foregroundPx);
     this.#nearHandle._label.text = `${nearText} — ${nearDisplayScale.toFixed(2)}×`;
+
+    // Live client-side preview on all real tokens placed on the canvas (zero DB writes)
+    this.#previewSceneTokens(scalingTarget);
+  }
+
+  /**
+   * Snapshot immutable pre-calibration `_source` state of all placed tokens on the viewed scene.
+   */
+  #captureSceneTokenSnapshots() {
+    this.#tokenSnapshots.clear();
+    const placeables = canvas?.tokens?.placeables;
+    if ( !Array.isArray(placeables) ) return;
+
+    for ( const token of placeables ) {
+      if ( !token || token.isPreview || token.destroyed || !token.document ) continue;
+      const doc = token.document;
+      const src = doc._source;
+      this.#tokenSnapshots.set(doc.id, {
+        base: getBaseTokenMetrics(doc),
+        x: src.x,
+        y: src.y,
+        width: src.width,
+        height: src.height,
+        elevation: src.elevation ?? 0,
+        level: src.level ?? null
+      });
+    }
+  }
+
+  /**
+   * Apply the current calibration draft locally to all real tokens on the canvas (client-only, zero DB writes).
+   * @param {"dimensions"|"texture"} scalingTarget
+   */
+  #previewSceneTokens(scalingTarget) {
+    const placeables = canvas?.tokens?.placeables;
+    if ( !Array.isArray(placeables) || !this.#scene || !this.#draft ) return;
+
+    const gridSize = {
+      sizeX: Math.max(1, Number(this.#scene.grid?.sizeX ?? this.#scene.grid?.size ?? 100)),
+      sizeY: Math.max(1, Number(this.#scene.grid?.sizeY ?? this.#scene.grid?.size ?? 100))
+    };
+
+    for ( const token of placeables ) {
+      if ( !token || token.isPreview || token.destroyed || !token.document ) continue;
+      const doc = token.document;
+      let snap = this.#tokenSnapshots.get(doc.id);
+      if ( !snap ) {
+        const src = doc._source;
+        snap = {
+          base: getBaseTokenMetrics(doc),
+          x: src.x,
+          y: src.y,
+          width: src.width,
+          height: src.height,
+          elevation: src.elevation ?? 0,
+          level: src.level ?? null
+        };
+        this.#tokenSnapshots.set(doc.id, snap);
+      }
+
+      const getPixelSize = (w, h) => typeof doc.getSize === "function"
+        ? { widthPx: doc.getSize({ width: w, height: h }).width, heightPx: doc.getSize({ width: w, height: h }).height }
+        : { widthPx: w * gridSize.sizeX, heightPx: h * gridSize.sizeY };
+
+      const { widthPx, heightPx } = getPixelSize(snap.width, snap.height);
+      const currentRect = { x: snap.x, y: snap.y, widthPx, heightPx };
+      const anchor = getAnchorPoint(currentRect, this.#draft.anchorMode);
+      const { scale, sortOffset, inverted } = resolveScaleAtAnchor(
+        this.#scene,
+        anchor,
+        snap.elevation,
+        snap.level,
+        this.#draft
+      );
+
+      const transform = computeTokenPerspectiveTransform({
+        base: snap.base,
+        currentRect,
+        gridSize,
+        getPixelSize,
+        targetScale: scale,
+        scalingTarget,
+        anchorMode: this.#draft.anchorMode,
+        autoSort: this.#draft.autoSort,
+        invertSort: inverted,
+        sortOffset
+      });
+
+      if ( scalingTarget === "dimensions" ) {
+        doc.x = transform.x;
+        doc.y = transform.y;
+        doc.width = transform.width;
+        doc.height = transform.height;
+      } else {
+        doc.x = snap.x;
+        doc.y = snap.y;
+        doc.width = snap.base.width;
+        doc.height = snap.base.height;
+      }
+      doc.texture.scaleX = transform.scaleX;
+      doc.texture.scaleY = transform.scaleY;
+      doc.sort = transform.sort;
+
+      token.renderFlags?.set({
+        refreshPosition: true,
+        refreshSize: true,
+        refreshShape: true,
+        refreshState: true
+      });
+    }
+  }
+
+  /**
+   * Restore all previewed tokens back to their persisted `_source` state (client-only).
+   */
+  #restoreSceneTokens() {
+    if ( !this.#tokenSnapshots.size ) return;
+    const placeables = canvas?.tokens?.placeables;
+    if ( Array.isArray(placeables) ) {
+      for ( const token of placeables ) {
+        if ( !token || token.isPreview || token.destroyed || !token.document ) continue;
+        const doc = token.document;
+        if ( !this.#tokenSnapshots.has(doc.id) ) continue;
+        const src = doc._source;
+        doc.x = src.x;
+        doc.y = src.y;
+        doc.width = src.width;
+        doc.height = src.height;
+        doc.texture.scaleX = src.texture.scaleX;
+        doc.texture.scaleY = src.texture.scaleY;
+        doc.sort = src.sort;
+        token.renderFlags?.set({
+          refreshPosition: true,
+          refreshSize: true,
+          refreshShape: true,
+          refreshState: true
+        });
+      }
+    }
+    this.#tokenSnapshots.clear();
   }
 
   #updateStandInToken(token, x, y, w, h, labelText, uiScale, zoom, shape = "rounded") {

@@ -10,6 +10,14 @@ Não edite as seções de versão à mão.
 
 ## Unreleased
 
+### Added
+
+- Prévia em tempo real de todos os tokens já presentes na cena durante a calibração de profundidade (somente local no cliente, com reversão automática ao cancelar e persistência ao salvar).
+
+### Fixed
+
+- Recálculo automático dos tokens ao alterar largura, altura ou padding da cena.
+
 ## v0.1.0 - 2026-11-28
 
 **Compatibilidade:** Foundry VTT (mínimo 14, verificado 14.370)

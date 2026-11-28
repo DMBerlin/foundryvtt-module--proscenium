@@ -186,7 +186,8 @@ Hooks.on("updateScene", (scene, changed) => {
   if ( !game.users?.activeGM?.isSelf ) return;
   const flagChanged = changed?.flags && (MODULE_ID in changed.flags);
   const gridChanged = "grid" in (changed ?? {});
-  if ( !flagChanged && !gridChanged ) return;
+  const dimsChanged = ("width" in (changed ?? {})) || ("height" in (changed ?? {})) || ("padding" in (changed ?? {}));
+  if ( !flagChanged && !gridChanged && !dimsChanged ) return;
 
   const config = getSceneConfig(scene);
   if ( config.enabled ) scheduleSceneSync(scene, "recalculate");
