@@ -77,6 +77,8 @@ Proscenium fires these hooks:
 
 To opt a token out from code, set the flag `flags.proscenium.exclude = true`. Proscenium restores the token's original size on that update.
 
+**Stability.** The API members, hook names, and hook arguments above follow [SemVer](https://semver.org/): before 1.0.0 a breaking change bumps the minor version, and after 1.0.0 the major version. Anything that changes or goes away is deprecated with a console warning for at least one minor release first and listed in the [changelog](CHANGELOG.md). The flags `flags.proscenium.exclude` and `flags.proscenium.base` are part of this contract. Other flags, functions, and module files are internal and can change at any time.
+
 ## Compatibility and limitations
 
 - Requires Foundry VTT **v14** and is verified on build **14.370**.
