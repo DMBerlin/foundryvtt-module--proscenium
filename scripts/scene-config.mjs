@@ -3,7 +3,7 @@ import { depthGuides } from "./depth-guides.mjs";
 import { normalizeSceneConfig } from "./perspective.mjs";
 import { getSceneConfig, recalculateSceneTokens, resetSceneTokens } from "./token-depth.mjs";
 
-const TEMPLATE_PATH = `modules/${MODULE_ID}/templates/scene-depth-tab.hbs`;
+export const SCENE_DEPTH_TEMPLATE = `modules/${MODULE_ID}/templates/scene-depth-tab.hbs`;
 const unsavedSceneFormState = new WeakMap();
 const boundSubmitForms = new WeakSet();
 
@@ -21,36 +21,25 @@ function readLiveProsceniumConfig(form, scene) {
 }
 
 /**
- * Inject the Proscenium tab and settings pane into Foundry v14's ApplicationV2 SceneConfig.
+ * Inject the native Proscenium `<fieldset>` into SceneConfig's Basics tab without altering
+ * the native `nav.sheet-tabs` tab bar layout.
  * @param {foundry.applications.sheets.SceneConfig} app
  * @param {HTMLElement} element
  */
-export async function injectSceneConfigTab(app, element) {
+export async function injectSceneConfigSection(app, element) {
   if ( !element || !(app?.document instanceof foundry.documents.Scene) ) return;
-  const nav = element.querySelector("nav.sheet-tabs");
-  const tabHost = nav?.parentElement;
-  if ( !nav || !tabHost ) return;
+  const basicsTab = element.querySelector('.tab[data-group="sheet"][data-tab="basics"]');
+  if ( !basicsTab ) return;
 
   // Avoid duplicate injection on partial re-renders
-  if ( nav.querySelector('[data-tab="proscenium"]') ) return;
-
-  const isActive = app.tabGroups?.sheet === "proscenium";
-
-  const tabButton = document.createElement("a");
-  if ( isActive ) tabButton.className = "active";
-  tabButton.dataset.action = "tab";
-  tabButton.dataset.group = "sheet";
-  tabButton.dataset.tab = "proscenium";
-  tabButton.innerHTML = `<i class="fa-solid fa-layer-group" inert></i><span>${game.i18n.localize("PROSCENIUM.SceneConfig.TabLabel")}</span>`;
-  nav.appendChild(tabButton);
+  if ( basicsTab.querySelector("fieldset.proscenium-scene-config") ) return;
 
   const savedConfig = getSceneConfig(app.document);
   const cachedDraft = unsavedSceneFormState.get(app);
   const config = cachedDraft ? normalizeSceneConfig({ ...savedConfig, ...cachedDraft }) : savedConfig;
 
-  const html = await foundry.applications.handlebars.renderTemplate(TEMPLATE_PATH, {
+  const html = await foundry.applications.handlebars.renderTemplate(SCENE_DEPTH_TEMPLATE, {
     rootId: app.id,
-    active: isActive,
     config,
     curveChoices: {
       [CURVE_TYPES.PERSPECTIVE]: "PROSCENIUM.SceneConfig.Curve.Perspective",
@@ -69,19 +58,26 @@ export async function injectSceneConfigTab(app, element) {
 
   const wrapper = document.createElement("div");
   wrapper.innerHTML = html.trim();
-  const tabPanel = wrapper.firstElementChild;
-  if ( !tabPanel ) return;
+  const fieldset = wrapper.firstElementChild;
+  if ( !fieldset ) return;
 
-  const footer = tabHost.querySelector("footer.form-footer, .form-footer");
-  if ( footer ) footer.before(tabPanel);
-  else tabHost.appendChild(tabPanel);
+  basicsTab.appendChild(fieldset);
 
   // Respect non-editable SceneConfig sheets
   if ( !app.isEditable ) {
-    for ( const ctrl of tabPanel.querySelectorAll("input, select, textarea, button") ) {
+    for ( const ctrl of fieldset.querySelectorAll("input, select, textarea, button, range-picker") ) {
       ctrl.disabled = true;
     }
     return;
+  }
+
+  // Show/hide detail fields when toggling Enabled
+  const enabledCheckbox = fieldset.querySelector(`input[name="flags.${MODULE_ID}.enabled"]`);
+  const detailFields = fieldset.querySelector(".proscenium-scene-fields");
+  if ( enabledCheckbox && detailFields ) {
+    enabledCheckbox.addEventListener("change", () => {
+      detailFields.hidden = !enabledCheckbox.checked;
+    });
   }
 
   // Persist only actually edited Proscenium inputs across full SceneConfig re-renders
@@ -92,8 +88,8 @@ export async function injectSceneConfigTab(app, element) {
     const draft = unsavedSceneFormState.get(app) ?? {};
     if ( input.type === "checkbox" ) {
       draft[key] = input.checked;
-    } else if ( input.type === "number" || input.type === "range" ) {
-      if ( input.value === "" ) return;
+    } else if ( input.type === "number" || input.type === "range" || input.tagName === "RANGE-PICKER" ) {
+      if ( input.value === "" || input.value === null || input.value === undefined ) return;
       const parsed = Number(input.value);
       if ( !Number.isFinite(parsed) ) return;
       draft[key] = parsed;
@@ -103,24 +99,15 @@ export async function injectSceneConfigTab(app, element) {
     unsavedSceneFormState.set(app, draft);
   };
 
-  tabPanel.addEventListener("input", captureField);
-  tabPanel.addEventListener("change", captureField);
+  fieldset.addEventListener("input", captureField);
+  fieldset.addEventListener("change", captureField);
   if ( app.form && !boundSubmitForms.has(app.form) ) {
     boundSubmitForms.add(app.form);
     app.form.addEventListener("submit", () => unsavedSceneFormState.delete(app));
   }
 
-  // Sync range slider value readout
-  const rangeInput = tabPanel.querySelector("input[data-proscenium-range]");
-  const rangeReadout = tabPanel.querySelector(".range-value");
-  if ( rangeInput && rangeReadout ) {
-    rangeInput.addEventListener("input", () => {
-      rangeReadout.textContent = rangeInput.value;
-    });
-  }
-
   // Bind action buttons
-  tabPanel.querySelector('[data-proscenium-action="toggle-guides"]')?.addEventListener("click", () => {
+  fieldset.querySelector('[data-proscenium-action="toggle-guides"]')?.addEventListener("click", () => {
     if ( !canvas?.ready || canvas.scene?.id !== app.document.id ) {
       ui.notifications.warn(game.i18n.localize("PROSCENIUM.Notifications.NoActiveCanvas"));
       return;
@@ -129,13 +116,13 @@ export async function injectSceneConfigTab(app, element) {
     ui.controls?.render({ reset: true });
   });
 
-  tabPanel.querySelector('[data-proscenium-action="apply-all"]')?.addEventListener("click", async () => {
+  fieldset.querySelector('[data-proscenium-action="apply-all"]')?.addEventListener("click", async () => {
     const liveConfig = readLiveProsceniumConfig(app.form, app.document);
     const count = await recalculateSceneTokens(app.document, { configOverride: liveConfig });
     ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.AppliedCount", { count }));
   });
 
-  tabPanel.querySelector('[data-proscenium-action="reset-all"]')?.addEventListener("click", async () => {
+  fieldset.querySelector('[data-proscenium-action="reset-all"]')?.addEventListener("click", async () => {
     const count = await resetSceneTokens(app.document);
     ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.ResetCount", { count }));
   });

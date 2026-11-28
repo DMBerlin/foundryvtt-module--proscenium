@@ -263,6 +263,20 @@ test("computeTokenPerspectiveTransform preserves center, feet, hex sizing, mirro
   assert.equal(feetOut.sort, 600);
   assert.deepEqual(getAnchorPoint({ x: feetOut.x, y: feetOut.y, widthPx: 50, heightPx: 50 }, "feet"), { x: 500, y: 500 });
 
+  // Fractional scale factors must always emit integer x and y (Foundry v14 BaseToken schema requirement)
+  const fractional = computeTokenPerspectiveTransform({
+    base,
+    currentRect: { x: 451, y: 317, widthPx: 100, heightPx: 100 },
+    gridSize,
+    targetScale: 0.7342,
+    scalingTarget: "dimensions",
+    anchorMode: "center",
+    autoSort: true
+  });
+  assert.equal(Number.isInteger(fractional.x), true);
+  assert.equal(Number.isInteger(fractional.y), true);
+  assert.equal(Number.isInteger(fractional.sort), true);
+
   // Texture mode preserves negative scaleX mirroring
   const texOut = computeTokenPerspectiveTransform({
     base,

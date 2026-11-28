@@ -1,17 +1,18 @@
-<div class="tab scrollable{{#if active}} active{{/if}}" data-group="sheet" data-tab="proscenium">
-  <fieldset>
-    <legend>{{localize "PROSCENIUM.SceneConfig.SectionEnable"}}</legend>
-    <div class="form-group">
-      <label for="{{rootId}}-proscenium-enabled">{{localize "PROSCENIUM.SceneConfig.Enabled.Label"}}</label>
-      <div class="form-fields">
-        <input type="checkbox" id="{{rootId}}-proscenium-enabled" name="flags.proscenium.enabled" {{#if config.enabled}}checked{{/if}} />
-      </div>
-      <p class="hint">{{localize "PROSCENIUM.SceneConfig.Enabled.Hint"}}</p>
-    </div>
-  </fieldset>
+<fieldset class="proscenium-scene-config">
+  <legend>
+    <i class="fa-solid fa-layer-group" inert></i>
+    {{localize "PROSCENIUM.SceneConfig.TabLabel"}} — {{localize "PROSCENIUM.SceneConfig.SectionEnable"}}
+  </legend>
 
-  <fieldset>
-    <legend>{{localize "PROSCENIUM.SceneConfig.SectionGeometry"}}</legend>
+  <div class="form-group">
+    <label for="{{rootId}}-proscenium-enabled">{{localize "PROSCENIUM.SceneConfig.Enabled.Label"}}</label>
+    <div class="form-fields">
+      <input type="checkbox" id="{{rootId}}-proscenium-enabled" name="flags.proscenium.enabled" {{#if config.enabled}}checked{{/if}} />
+    </div>
+    <p class="hint">{{localize "PROSCENIUM.SceneConfig.Enabled.Hint"}}</p>
+  </div>
+
+  <div class="proscenium-scene-fields" {{#unless config.enabled}}hidden{{/unless}}>
     <div class="form-group">
       <label for="{{rootId}}-proscenium-horizonY">{{localize "PROSCENIUM.SceneConfig.HorizonY.Label"}}</label>
       <div class="form-fields">
@@ -59,15 +60,11 @@
     <div class="form-group">
       <label for="{{rootId}}-proscenium-depthStrength">{{localize "PROSCENIUM.SceneConfig.DepthStrength.Label"}}</label>
       <div class="form-fields">
-        <input type="range" id="{{rootId}}-proscenium-depthStrength" name="flags.proscenium.depthStrength" value="{{config.depthStrength}}" min="0" max="20" step="0.1" data-proscenium-range />
-        <span class="range-value">{{config.depthStrength}}</span>
+        <range-picker id="{{rootId}}-proscenium-depthStrength" name="flags.proscenium.depthStrength" value="{{config.depthStrength}}" min="0" max="20" step="0.1"></range-picker>
       </div>
       <p class="hint">{{localize "PROSCENIUM.SceneConfig.DepthStrength.Hint"}}</p>
     </div>
-  </fieldset>
 
-  <fieldset>
-    <legend>{{localize "PROSCENIUM.SceneConfig.SectionBehavior"}}</legend>
     <div class="form-group">
       <label for="{{rootId}}-proscenium-scalingMode">{{localize "PROSCENIUM.SceneConfig.ScalingMode.Label"}}</label>
       <div class="form-fields">
@@ -107,20 +104,20 @@
       </div>
       <p class="hint">{{localize "PROSCENIUM.SceneConfig.Clamp.Hint"}}</p>
     </div>
-  </fieldset>
 
-  <div class="proscenium-scene-actions">
-    <button type="button" data-proscenium-action="toggle-guides">
-      <i class="fa-solid fa-ruler-vertical" inert></i>
-      <span>{{localize "PROSCENIUM.SceneConfig.Actions.ToggleGuides"}}</span>
-    </button>
-    <button type="button" data-proscenium-action="apply-all">
-      <i class="fa-solid fa-arrows-up-down-left-right" inert></i>
-      <span>{{localize "PROSCENIUM.SceneConfig.Actions.ApplyAll"}}</span>
-    </button>
-    <button type="button" data-proscenium-action="reset-all">
-      <i class="fa-solid fa-rotate-left" inert></i>
-      <span>{{localize "PROSCENIUM.SceneConfig.Actions.ResetAll"}}</span>
-    </button>
+    <div class="proscenium-scene-actions">
+      <button type="button" data-proscenium-action="toggle-guides">
+        <i class="fa-solid fa-ruler-vertical" inert></i>
+        <span>{{localize "PROSCENIUM.SceneConfig.Actions.ToggleGuides"}}</span>
+      </button>
+      <button type="button" data-proscenium-action="apply-all">
+        <i class="fa-solid fa-arrows-up-down-left-right" inert></i>
+        <span>{{localize "PROSCENIUM.SceneConfig.Actions.ApplyAll"}}</span>
+      </button>
+      <button type="button" data-proscenium-action="reset-all">
+        <i class="fa-solid fa-rotate-left" inert></i>
+        <span>{{localize "PROSCENIUM.SceneConfig.Actions.ResetAll"}}</span>
+      </button>
+    </div>
   </div>
-</div>
+</fieldset>

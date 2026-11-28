@@ -267,10 +267,10 @@ export function computeTokenPerspectiveTransform({
     const { widthPx: newWidthPx, heightPx: newHeightPx } = typeof getPixelSize === "function"
       ? getPixelSize(width, height)
       : { widthPx: width * gridSize.sizeX, heightPx: height * gridSize.sizeY };
-    x = roundTo(anchor.x - (newWidthPx / 2), 2);
+    x = Math.round(anchor.x - (newWidthPx / 2));
     y = anchorMode === ANCHOR_MODES.FEET
-      ? roundTo(anchor.y - newHeightPx, 2)
-      : roundTo(anchor.y - (newHeightPx / 2), 2);
+      ? Math.round(anchor.y - newHeightPx)
+      : Math.round(anchor.y - (newHeightPx / 2));
   } else {
     scaleX = roundTo(signX * absBaseScaleX * targetScale, 4);
     scaleY = roundTo(signY * absBaseScaleY * targetScale, 4);

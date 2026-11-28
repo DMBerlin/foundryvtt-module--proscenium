@@ -273,17 +273,21 @@ export function handlePreCreateToken(tokenDoc, data, options) {
     const { widthPx: baseW, heightPx: baseH } = getPixelSize(base.width, base.height);
     update.width = base.width;
     update.height = base.height;
-    update.x = roundTo(anchor.x - (baseW / 2), 2);
+    update.x = Math.round(anchor.x - (baseW / 2));
     update.y = effectiveAnchorMode === "feet"
-      ? roundTo(anchor.y - baseH, 2)
-      : roundTo(anchor.y - (baseH / 2), 2);
+      ? Math.round(anchor.y - baseH)
+      : Math.round(anchor.y - (baseH / 2));
   }
 
   if ( config.autoSort ) update.sort = transform.sort;
   if ( isPasted && tokenDoc._source?.flags?.[MODULE_ID] ) {
     delete tokenDoc._source.flags[MODULE_ID]._pasted;
   }
-  tokenDoc.updateSource(update);
+  try {
+    tokenDoc.updateSource(update);
+  } catch(err) {
+    console.warn(`${MODULE_ID} | Failed to apply initial perspective on Token creation:`, err);
+  }
 }
 
 /**
@@ -701,10 +705,10 @@ export async function resetSceneTokens(scene, { duration = 200 } = {}) {
       config.anchorMode
     );
     const { widthPx: baseW, heightPx: baseH } = getPixelSize(stored.width, stored.height);
-    const x = roundTo(anchor.x - (baseW / 2), 2);
+    const x = Math.round(anchor.x - (baseW / 2));
     const y = config.anchorMode === "feet"
-      ? roundTo(anchor.y - baseH, 2)
-      : roundTo(anchor.y - (baseH / 2), 2);
+      ? Math.round(anchor.y - baseH)
+      : Math.round(anchor.y - (baseH / 2));
 
     const entryUpdate = {
       _id: tokenDoc.id,

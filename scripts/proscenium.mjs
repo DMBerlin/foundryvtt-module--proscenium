@@ -1,7 +1,7 @@
 import { MODULE_ID } from "./constants.mjs";
 import { depthGuides } from "./depth-guides.mjs";
 import { DepthZoneRegionBehaviorType, syncDepthZoneConfigFields } from "./depth-zone-behavior.mjs";
-import { clearSceneConfigDraft, injectSceneConfigTab } from "./scene-config.mjs";
+import { clearSceneConfigDraft, injectSceneConfigSection, SCENE_DEPTH_TEMPLATE } from "./scene-config.mjs";
 import {
   applyPreviewPerspective,
   getSceneConfig,
@@ -51,6 +51,9 @@ Hooks.once("init", () => {
   CONFIG.RegionBehavior.typeLabels[DEPTH_ZONE_KEY] = "PROSCENIUM.DepthZone.TypeLabel";
   CONFIG.RegionBehavior.typeHints[DEPTH_ZONE_KEY] = "PROSCENIUM.DepthZone.TypeHint";
   CONFIG.RegionBehavior.typeIcons[DEPTH_ZONE_KEY] = "fa-solid fa-layer-group";
+
+  // Preload Handlebars templates per Foundry v14 best practices
+  foundry.applications.handlebars.loadTemplates([SCENE_DEPTH_TEMPLATE]);
 });
 
 // Register TokenDocument subclass during `i18nInit` (after all system/module `init` hooks,
@@ -128,9 +131,9 @@ Hooks.on("getSceneControlButtons", controls => {
   }
 });
 
-// Inject Proscenium tab into SceneConfig and clean up drafts on close
+// Inject Proscenium fieldset into SceneConfig Basics tab and clean up drafts on close
 Hooks.on("renderSceneConfig", (app, element) => {
-  injectSceneConfigTab(app, element);
+  injectSceneConfigSection(app, element);
 });
 
 Hooks.on("closeSceneConfig", app => {
