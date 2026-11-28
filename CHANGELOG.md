@@ -58,6 +58,7 @@ Não edite as seções de versão à mão.
 - Um movimento em modo Token inteiro retomado após um checkpoint, ou depois de trocar para Apenas arte, usa a geometria sem perspectiva e a âncora com que foi planejado.
 - Planos traçados em Apenas arte e iniciados em Token inteiro ganham o tamanho em perspectiva; parar um movimento ou desfazer (Ctrl+Z) não deixa dados de plano obsoletos.
 - Planejar um movimento não consome mais um passo de Ctrl+Z, e desfazer não apaga os dados de um plano ativo.
+- Desfazer o retorno de um token à perspectiva não deixa mais uma escala base desatualizada.
 
 ## v0.2.0 - 2026-11-28
 
