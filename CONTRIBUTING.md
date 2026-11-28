@@ -26,7 +26,7 @@ If your Foundry data folder is not the macOS default, run `make link FOUNDRY_DAT
 
 | Path | Purpose |
 | --- | --- |
-| `scripts/proscenium.mjs` | Entry point: hook registration, document subclasses, public API. |
+| `scripts/proscenium.mjs` | Entry point: hook registration, Token document/placeable/layer subclasses, public API. |
 | `scripts/perspective.mjs` | Pure math, unit-tested in Node. |
 | `scripts/movement-geometry.mjs` | Pure geometry that tells which part of a movement the core accepted, unit-tested in Node. |
 | `scripts/token-depth.mjs` | Token lifecycle: creation, two-phase update, previews, scene sync. |
@@ -67,6 +67,7 @@ Unit tests cover the math and the update pipeline with core-shaped inputs, but n
 | 13 | On a square grid in **Artwork only** mode, draw a wall across the stage about three cells from a token. Select it and run `const d = canvas.tokens.controlled[0].document; await d.move([{x: d.x + 6 * canvas.grid.size, y: d.y, width: 2, height: 2, snapped: true}])` so the path crosses the wall | The token stops at the wall, 2×2, and `flags.proscenium.base.width` is `2`. |
 | 14 | In **Artwork only** mode, log in as a player who co-owns the token. As the GM, run `canvas.tokens.controlled[0].document.move([{x: canvas.tokens.controlled[0].document.x + 200, width: 2, height: 2}], {planned: true})`; as the player, select the token and run `canvas.tokens.controlled[0].document.startMovement()` | The token moves and becomes 2×2 on screen with `flags.proscenium.base.width` at `2`. |
 | 15 | In **Whole token** mode, put a token where its on-screen size equals its base, plan a move toward the front with `canvas.tokens.controlled[0].document.move([{y: canvas.tokens.controlled[0].document.y + 3 * canvas.grid.size}], {planned: true})`, turn on **Ignore Proscenium**, then run `canvas.tokens.controlled[0].document.startMovement()` | The token moves at its base size. Repeat with a plan drawn in **Artwork only**, then switch the scene to **Whole token** before starting it: the token arrives at its perspective size. |
+| 16 | Move a token, then plan another move for it with `canvas.tokens.controlled[0].document.move([{x: canvas.tokens.controlled[0].document.x + 200}], {planned: true})`, then press Ctrl+Z once | The first move is undone on that single press. |
 
 Mention in the pull request which rows you ran and on which build.
 
