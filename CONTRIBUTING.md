@@ -45,6 +45,25 @@ If your Foundry data folder is not the macOS default, run `make link FOUNDRY_DAT
 5. Commit using [Conventional Commits](https://www.conventionalcommits.org/) with a single-line message (for example `fix(token): keep sort on rejected moves`) and no trailers.
 6. Open a pull request and fill in the template. Describe how you tested the change in Foundry, and include a screenshot or GIF for anything visual.
 
+## Manual smoke test
+
+Unit tests cover the math and the update pipeline with core-shaped inputs, but not a running Foundry. Before a release, or after touching `scripts/token-depth.mjs` or `scripts/proscenium.mjs`, run this list in a **disposable world** on the verified Foundry build (see `module.json`). Use one gridless scene and one square-grid scene, and run it once with a system other than your usual one.
+
+| # | Action | Expected result |
+| --- | --- | --- |
+| 1 | Enable Proscenium on the scene and drag a token from the back to the front | The token grows smoothly while it moves; nameplate and bars follow. |
+| 2 | Drag with intermediate waypoints across a Region with a **Pause Game** or **Stop Movement** behavior, then resume | The token stops at the boundary at the right size and finishes at the right size; its saved base (`flags.proscenium.base`) does not change. |
+| 3 | Resize a token in Token Configuration, then move it | Its size on screen stays as entered at that spot and scales from there. |
+| 4 | Press Ctrl+Z after steps 1 and 3 | The token returns exactly to its previous position, size, and texture scale. |
+| 5 | Turn on **Ignore Proscenium** in Token Configuration, then press Ctrl+Z | The token returns to its base size; after the undo it is scaled again and the option is off. |
+| 6 | Create a Depth Zone Region and move a token into it | The zone's scale applies; deleting the Region recalculates the tokens. |
+| 7 | Calibrate on the canvas, cancel, then calibrate again and save | Cancel leaves no change; save updates every token once. Focus starts in the HUD and Escape closes it. |
+| 8 | Disable Proscenium on the scene and click **Restore Base Token Sizes** | Every token gets its base size back and the button disappears. |
+| 9 | Cut a token and paste it into a scene without Proscenium | It arrives at its base size. |
+| 10 | Repeat 1 and 4 as a player with a GM connected | Same results; the player sees no errors. |
+
+Mention in the pull request which rows you ran and on which build.
+
 ## Translations
 
 Copy `lang/en.json` to `lang/<code>.json`, translate the values, declare the file in `module.json` under `languages`, and run `make check`.
