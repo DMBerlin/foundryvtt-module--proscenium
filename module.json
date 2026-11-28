@@ -37,6 +37,9 @@
     }
   },
   "url": "https://github.com/DMBerlin/foundryvtt-module--proscenium",
+  "bugs": "https://github.com/DMBerlin/foundryvtt-module--proscenium/issues",
+  "readme": "https://github.com/DMBerlin/foundryvtt-module--proscenium/blob/main/README.md",
+  "changelog": "https://github.com/DMBerlin/foundryvtt-module--proscenium/blob/main/CHANGELOG.md",
   "license": "LICENSE",
   "manifest": "https://github.com/DMBerlin/foundryvtt-module--proscenium/releases/latest/download/module.json",
   "download": "https://github.com/DMBerlin/foundryvtt-module--proscenium/releases/download/v0.2.0/module.zip"
