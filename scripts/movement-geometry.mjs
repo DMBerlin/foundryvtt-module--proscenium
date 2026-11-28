@@ -139,23 +139,53 @@ export function isWithinSegment(segment, placement, centerOf) {
 }
 
 /**
- * The index of the waypoint whose segment the core stopped in, or -1 when it stopped before the first one.
- * The core keeps the explicit waypoints it has not finished in `pending`: with `p` of them left out of `n`,
- * the token is on segment `n - p` or exactly at the waypoint before it. A move constrained by a wall empties
- * `pending` and stops anywhere along the path, so the segment is then found from the placement alone.
- * @param {ReturnType<typeof getSegments>} segments
- * @param {number|undefined} pendingCount  Pending explicit waypoints, or undefined when unknown
- * @param {Footprint} placement             The accepted placement
- * @param {CenterFn} centerOf
- * @param {{constrained?: boolean}} [outcome]
+ * @typedef {object} MovementOutcome
+ * @property {"vetoed"|"planned"|"constrained"|"checkpoint"|"completed"|"unknown"} kind
+ *   - vetoed: no movement fields were committed and the core recorded no movement
+ *   - planned: the core kept every waypoint pending and committed no movement fields
+ *   - constrained: a wall stopped the path somewhere along it and `pending` was emptied
+ *   - checkpoint: the core stopped at a Region checkpoint and will resubmit the pending waypoints
+ *   - completed: every waypoint was reached
+ *   - unknown: movement fields were committed without a core movement record
+ * @property {number} pendingCount  Explicit waypoints the core has not reached (the ones it resubmits on continuation)
  */
-export function selectReachedWaypoint(segments, pendingCount, placement, centerOf, { constrained = false } = {}) {
+
+/**
+ * Interpret the movement the core recorded for a token in `options._movement[id]` after `TokenDocument#_preUpdate`.
+ * This is the only place that reads the core's movement operation, so prepare and reconcile agree on its meaning.
+ * @param {object|undefined} move  The core movement operation, if any
+ * @param {boolean} moved           Whether any movement field is still in the update
+ * @returns {MovementOutcome}
+ */
+export function getMovementOutcome(move, moved) {
+  const pendingCount = move?.pending?.waypoints?.filter(w => !w.intermediate).length ?? 0;
+  if ( !move ) return { kind: moved ? "unknown" : "vetoed", pendingCount };
+  if ( !moved ) return { kind: "planned", pendingCount };
+  if ( move.constrained ) return { kind: "constrained", pendingCount: 0 };
+  return { kind: pendingCount ? "checkpoint" : "completed", pendingCount };
+}
+
+/**
+ * The index of the waypoint whose segment the core stopped in, or -1 when it stopped before the first one.
+ * After a checkpoint with `p` of `n` explicit waypoints still pending, the token is on segment `n - p` or exactly at
+ * the waypoint before it. A constrained move can stop anywhere, so it is located from the placement alone.
+ * @param {ReturnType<typeof getSegments>} segments
+ * @param {MovementOutcome} outcome
+ * @param {Footprint} placement  The accepted placement
+ * @param {CenterFn} centerOf
+ */
+export function selectReachedWaypoint(segments, outcome, placement, centerOf) {
   const n = segments.length;
-  if ( constrained ) {
-    for ( let k = n - 1; k >= 0; k-- ) if ( isWithinSegment(segments[k], placement, centerOf) ) return k;
-    return -1;
+  switch ( outcome.kind ) {
+    case "vetoed":
+    case "planned":
+      return -1;
+    case "completed":
+      return n - 1;
+    case "constrained":
+      for ( let k = n - 1; k >= 0; k-- ) if ( isWithinSegment(segments[k], placement, centerOf) ) return k;
+      return -1;
   }
-  if ( pendingCount === 0 ) return n - 1;
-  const k = Math.min(Math.max(n - (pendingCount ?? 1), 0), n - 1);
+  const k = Math.min(Math.max(n - (outcome.pendingCount || 1), 0), n - 1);
   return isWithinSegment(segments[k], placement, centerOf) ? k : k - 1;
 }

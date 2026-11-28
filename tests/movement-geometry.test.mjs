@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   getAnchorFootprint, getSegments, getSizeEdits, isWithinSegment, resolveWaypoints, sameFootprint, sameSize,
-  selectReachedWaypoint
+  getMovementOutcome, selectReachedWaypoint
 } from "../scripts/movement-geometry.mjs";
 
 const GRID = 100;
@@ -58,13 +58,21 @@ test("getSizeEdits reports only the axes a waypoint changes, and selectReachedWa
 
   const segments = getSegments(origin, resolved, centerOf);
   const at = (y, width, height) => ({ x: 450, y, width, height });
-  assert.equal(selectReachedWaypoint(segments, 0, at(750, 2, 3), centerOf), 2);
-  assert.equal(selectReachedWaypoint(segments, 2, at(580, 2, 1), centerOf), 1);
-  assert.equal(selectReachedWaypoint(segments, 2, at(550, 2, 1), centerOf), 0);
-  assert.equal(selectReachedWaypoint(segments, 3, at(450, 1, 1), centerOf), -1);
-  assert.equal(selectReachedWaypoint(segments, undefined, at(750, 2, 3), centerOf), 2);
+  const pending = count => ({ pending: { waypoints: Array.from({ length: count }, () => ({})) } });
+  const reached = (move, moved, placement) => selectReachedWaypoint(segments, getMovementOutcome(move, moved),
+    placement, centerOf);
+  assert.equal(reached(pending(0), true, at(750, 2, 3)), 2);
+  assert.equal(reached(pending(2), true, at(580, 2, 1)), 1);
+  assert.equal(reached(pending(2), true, at(550, 2, 1)), 0);
+  assert.equal(reached(pending(3), true, at(450, 1, 1)), -1);
+  assert.equal(reached(undefined, true, at(750, 2, 3)), 2);
   // A wall empties `pending`, so a constrained stop is located by its position alone
-  assert.equal(selectReachedWaypoint(segments, 0, at(580, 2, 1), centerOf, { constrained: true }), 1);
-  assert.equal(selectReachedWaypoint(segments, 0, at(550, 2, 1), centerOf, { constrained: true }), 0);
-  assert.equal(selectReachedWaypoint(segments, 0, at(450, 1, 1), centerOf, { constrained: true }), -1);
+  const wall = { constrained: true, pending: { waypoints: [] } };
+  assert.equal(reached(wall, true, at(580, 2, 1)), 1);
+  assert.equal(reached(wall, true, at(550, 2, 1)), 0);
+  assert.equal(reached(wall, true, at(450, 1, 1)), -1);
+  // Planned and vetoed moves reach nothing; intermediate waypoints are not counted as pending
+  assert.deepEqual(getMovementOutcome(pending(3), false), { kind: "planned", pendingCount: 3 });
+  assert.deepEqual(getMovementOutcome(undefined, false), { kind: "vetoed", pendingCount: 0 });
+  assert.equal(getMovementOutcome({ pending: { waypoints: [{ intermediate: true }, {}] } }, true).pendingCount, 1);
 });

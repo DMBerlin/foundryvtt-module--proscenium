@@ -16,6 +16,7 @@ import {
   resolveWaypoints,
   sameFootprint,
   sameSize,
+  getMovementOutcome,
   selectReachedWaypoint
 } from "./movement-geometry.mjs";
 
@@ -924,19 +925,16 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
     height: changed.height ?? src.height
   };
   const move = state.options?._movement?.[tokenDoc.id];
-  // Explicit waypoints the core has not finished yet (the same ones it resubmits when it continues the movement)
-  const pendingCount = move?.pending?.waypoints?.filter(w => !w.intermediate).length;
+  const outcome = getMovementOutcome(move, moved);
 
   if ( state.plan ) {
     // Keep the base of the waypoint whose segment the core stopped in, and carry the rest over to a continuation
     const { bases, sizes, segments } = state.plan;
-    const reached = moved
-      ? selectReachedWaypoint(segments, pendingCount, accepted, state.ctx.getCenterPoint, move)
-      : -1;
+    const reached = selectReachedWaypoint(segments, outcome, accepted, state.ctx.getCenterPoint);
     const reachedBase = ((reached >= 0) && sameSize(accepted, sizes[reached])) ? bases[reached] : state.originalBase;
     base = { ...base, width: reachedBase.width, height: reachedBase.height };
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
-    const remaining = pendingCount ? bases.slice(-pendingCount) : [];
+    const remaining = outcome.pendingCount ? bases.slice(-outcome.pendingCount) : [];
     // A planned move keeps every waypoint pending, and starting it later resubmits them as a continuation
     if ( move?.id && remaining.some(b => !sameSize(b, base)) ) {
       rememberPendingResize(move.id, { bases: remaining, originalBase: base });
