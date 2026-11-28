@@ -621,6 +621,10 @@ function prepareUndo(tokenDoc, changed, options) {
   if ( restoresBase && isTokenExcluded(tokenDoc) && !(flagChanges && ("exclude" in flagChanges)) ) {
     setNestedProperty(changed, `flags.${MODULE_ID}.exclude`, createForcedDeletion());
   }
+  // Likewise, undoing a rejoin restores the opt-out but not the absence of the base the rejoin stored
+  if ( isPlainObject(flagChanges) && (flagChanges.exclude === true) && !("base" in flagChanges) && live?.base ) {
+    flagChanges.base = createForcedDeletion();
+  }
   // Bookkeeping is kept out of the history (see stripMovementBookkeeping), but a snapshot taken before is not
   if ( isPlainObject(flagChanges) ) delete flagChanges[PENDING_RESIZE_FLAG];
   delete changed[`flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`];

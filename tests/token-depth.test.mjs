@@ -482,6 +482,28 @@ test("an Undo that brings back a stored base is applied verbatim and clears a ne
   assert.equal(explicit.flags.proscenium.exclude, false);
 });
 
+test("an Undo of a rejoin restores the opt-out without leaving the base the rejoin stored", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
+  const doc = createMockTokenDoc(scene, { x: 475, y: 175, width: 0.5, height: 0.5, flags: { proscenium: { base } } });
+  const makeOptions = () => ({ isUndo: true, movement: { [doc.id]: { waypoints: [{ x: 450, y: 150, width: 1, height: 1, action: "displace" }], method: "undo" } } });
+  // Core snapshot of the rejoin: the old `exclude` value, but no deletion of the nested base it did not see
+  const snapshot = { sort: 3, texture: { scaleX: 1, scaleY: 1 }, flags: { proscenium: { exclude: true } } };
+  const changed = structuredClone(snapshot);
+  const state = prepareTokenPerspectiveUpdate(doc, changed, makeOptions());
+  assert.equal("base" in changed.flags.proscenium, true);
+  assert.equal(changed.flags.proscenium.base, null);
+  Object.assign(changed, { x: 450, y: 150, width: 1, height: 1 });
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.equal(changed.flags.proscenium.exclude, true);
+
+  // A vetoed teleport keeps the token included with its base
+  const vetoed = structuredClone(snapshot);
+  reconcileTokenPerspectiveUpdate(doc, vetoed, prepareTokenPerspectiveUpdate(doc, vetoed, makeOptions()));
+  assert.equal("base" in vetoed.flags.proscenium, false);
+  assert.equal("exclude" in vetoed.flags.proscenium, false);
+});
+
 test("a native Undo of a move teleports back verbatim and drops the snapshot if the core vetoes it", () => {
   const scene = createMockScene({ gridType: 0 });
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
