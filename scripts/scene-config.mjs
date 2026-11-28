@@ -1,8 +1,23 @@
 import { ANCHOR_MODES, CURVE_TYPES, MODULE_ID, SCALING_MODES } from "./constants.mjs";
 import { depthGuides } from "./depth-guides.mjs";
+import { normalizeSceneConfig } from "./perspective.mjs";
 import { getSceneConfig, recalculateSceneTokens, resetSceneTokens } from "./token-depth.mjs";
 
 const TEMPLATE_PATH = `modules/${MODULE_ID}/templates/scene-depth-tab.hbs`;
+const unsavedSceneFormState = new WeakMap();
+
+/**
+ * Extract current Proscenium fields from an open SceneConfig form.
+ * @param {HTMLFormElement|null|undefined} form
+ * @param {Scene} scene
+ */
+function readLiveProsceniumConfig(form, scene) {
+  if ( !form ) return getSceneConfig(scene);
+  const FormDataExt = foundry?.applications?.ux?.FormDataExtended;
+  if ( !FormDataExt ) return getSceneConfig(scene);
+  const expanded = foundry.utils.expandObject(new FormDataExt(form).object);
+  return normalizeSceneConfig(expanded?.flags?.[MODULE_ID] ?? scene.flags?.[MODULE_ID]);
+}
 
 /**
  * Inject the Proscenium tab and settings pane into Foundry v14's ApplicationV2 SceneConfig.
@@ -28,7 +43,10 @@ export async function injectSceneConfigTab(app, element) {
   tabButton.innerHTML = `<i class="fa-solid fa-layer-group" inert></i><span>${game.i18n.localize("PROSCENIUM.SceneConfig.TabLabel")}</span>`;
   nav.appendChild(tabButton);
 
-  const config = getSceneConfig(app.document);
+  const savedConfig = getSceneConfig(app.document);
+  const cachedDraft = unsavedSceneFormState.get(app);
+  const config = cachedDraft ? normalizeSceneConfig({ ...savedConfig, ...cachedDraft }) : savedConfig;
+
   const html = await foundry.applications.handlebars.renderTemplate(TEMPLATE_PATH, {
     rootId: app.id,
     active: isActive,
@@ -57,6 +75,30 @@ export async function injectSceneConfigTab(app, element) {
   if ( footer ) footer.before(tabPanel);
   else tabHost.appendChild(tabPanel);
 
+  // Respect non-editable SceneConfig sheets
+  if ( !app.isEditable ) {
+    for ( const ctrl of tabPanel.querySelectorAll("input, select, textarea, button") ) {
+      ctrl.disabled = true;
+    }
+    return;
+  }
+
+  // Persist unsaved Proscenium draft across full SceneConfig re-renders
+  const captureDraft = () => {
+    const draft = {};
+    for ( const input of tabPanel.querySelectorAll(`[name^="flags.${MODULE_ID}."]`) ) {
+      const key = input.name.slice(`flags.${MODULE_ID}.`.length);
+      if ( input.type === "checkbox" ) draft[key] = input.checked;
+      else if ( input.type === "number" || input.type === "range" ) draft[key] = Number(input.value);
+      else draft[key] = input.value;
+    }
+    unsavedSceneFormState.set(app, draft);
+  };
+
+  tabPanel.addEventListener("input", captureDraft);
+  tabPanel.addEventListener("change", captureDraft);
+  app.form?.addEventListener("submit", () => unsavedSceneFormState.delete(app), { once: true });
+
   // Sync range slider value readout
   const rangeInput = tabPanel.querySelector("input[data-proscenium-range]");
   const rangeReadout = tabPanel.querySelector(".range-value");
@@ -73,11 +115,12 @@ export async function injectSceneConfigTab(app, element) {
       return;
     }
     depthGuides.toggle();
-    ui.controls?.render();
+    ui.controls?.render({ reset: true });
   });
 
   tabPanel.querySelector('[data-proscenium-action="apply-all"]')?.addEventListener("click", async () => {
-    const count = await recalculateSceneTokens(app.document);
+    const liveConfig = readLiveProsceniumConfig(app.form, app.document);
+    const count = await recalculateSceneTokens(app.document, { configOverride: liveConfig });
     ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.AppliedCount", { count }));
   });
 
@@ -85,4 +128,12 @@ export async function injectSceneConfigTab(app, element) {
     const count = await resetSceneTokens(app.document);
     ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.ResetCount", { count }));
   });
+}
+
+/**
+ * Clear cached unsaved form state when a SceneConfig closes.
+ * @param {foundry.applications.sheets.SceneConfig} app
+ */
+export function clearSceneConfigDraft(app) {
+  unsavedSceneFormState.delete(app);
 }

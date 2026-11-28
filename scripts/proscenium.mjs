@@ -1,17 +1,48 @@
 import { MODULE_ID } from "./constants.mjs";
 import { depthGuides } from "./depth-guides.mjs";
-import { DepthZoneRegionBehaviorType } from "./depth-zone-behavior.mjs";
-import { injectSceneConfigTab } from "./scene-config.mjs";
+import { DepthZoneRegionBehaviorType, syncDepthZoneConfigFields } from "./depth-zone-behavior.mjs";
+import { clearSceneConfigDraft, injectSceneConfigTab } from "./scene-config.mjs";
 import {
+  applyPreviewPerspective,
   getSceneConfig,
   handlePreCreateToken,
-  handlePreUpdateToken,
-  handleRefreshToken,
+  prepareTokenPerspectiveUpdate,
   recalculateSceneTokens,
   resetSceneTokens
 } from "./token-depth.mjs";
 
 const DEPTH_ZONE_KEY = `${MODULE_ID}.depthZone`;
+const sceneSyncTimers = new Map();
+const sceneSyncQueues = new Map();
+
+/**
+ * Debounce and serialize per-scene token batch updates so rapid guide drags,
+ * region edits, or multi-GM sessions never produce overlapping Token DB writes.
+ * @param {Scene} scene
+ * @param {"recalculate"|"reset"} action
+ */
+function scheduleSceneSync(scene, action) {
+  if ( !scene?.id || !game.users?.activeGM?.isSelf ) return;
+
+  const existingTimer = sceneSyncTimers.get(scene.id);
+  if ( existingTimer ) clearTimeout(existingTimer);
+
+  const timer = setTimeout(() => {
+    sceneSyncTimers.delete(scene.id);
+    const prev = sceneSyncQueues.get(scene.id) ?? Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(() => {
+        const liveScene = game.scenes?.get(scene.id);
+        if ( !liveScene ) return;
+        if ( action === "reset" ) return resetSceneTokens(liveScene);
+        if ( getSceneConfig(liveScene).enabled ) return recalculateSceneTokens(liveScene);
+      });
+    sceneSyncQueues.set(scene.id, next);
+  }, 60);
+
+  sceneSyncTimers.set(scene.id, timer);
+}
 
 Hooks.once("init", () => {
   // Register native RegionBehavior data model for Foundry v14
@@ -21,6 +52,37 @@ Hooks.once("init", () => {
   CONFIG.RegionBehavior.typeIcons[DEPTH_ZONE_KEY] = "fa-solid fa-layer-group";
 });
 
+Hooks.once("setup", () => {
+  // Extend active system/core TokenDocument & Token classes cleanly after all `init` hooks run.
+  const BaseTokenDocument = CONFIG.Token.documentClass;
+  if ( BaseTokenDocument && !BaseTokenDocument._prosceniumWrapped ) {
+    class ProsceniumTokenDocument extends BaseTokenDocument {
+      static _prosceniumWrapped = true;
+
+      /** @override */
+      async _preUpdate(changed, options, user) {
+        prepareTokenPerspectiveUpdate(this, changed, options);
+        return super._preUpdate(changed, options, user);
+      }
+    }
+    CONFIG.Token.documentClass = ProsceniumTokenDocument;
+  }
+
+  const BaseToken = CONFIG.Token.objectClass;
+  if ( BaseToken && !BaseToken._prosceniumWrapped ) {
+    class ProsceniumToken extends BaseToken {
+      static _prosceniumWrapped = true;
+
+      /** @override */
+      _applyRenderFlags(flags) {
+        applyPreviewPerspective(this, flags);
+        return super._applyRenderFlags(flags);
+      }
+    }
+    CONFIG.Token.objectClass = ProsceniumToken;
+  }
+});
+
 Hooks.once("ready", () => {
   const mod = game.modules.get(MODULE_ID);
   if ( mod ) {
@@ -28,7 +90,11 @@ Hooks.once("ready", () => {
       getSceneConfig,
       recalculateSceneTokens,
       resetSceneTokens,
-      toggleGuides: force => depthGuides.toggle(force)
+      toggleGuides: force => {
+        const visible = depthGuides.toggle(force);
+        ui.controls?.render({ reset: true });
+        return visible;
+      }
     };
   }
 });
@@ -57,46 +123,49 @@ Hooks.on("getSceneControlButtons", controls => {
   }
 });
 
-// Inject Proscenium tab into SceneConfig
+// Inject Proscenium tab into SceneConfig and clean up drafts on close
 Hooks.on("renderSceneConfig", (app, element) => {
   injectSceneConfigTab(app, element);
 });
 
-// Token lifecycle hooks
+Hooks.on("closeSceneConfig", app => {
+  clearSceneConfigDraft(app);
+});
+
+// Dynamically show/hide mode-specific fields in RegionBehaviorConfig
+Hooks.on("renderRegionBehaviorConfig", (app, element) => {
+  if ( app?.document?.type === DEPTH_ZONE_KEY ) {
+    syncDepthZoneConfigFields(element);
+  }
+});
+
+// Token creation hook (initial perspective + base capture)
 Hooks.on("preCreateToken", (tokenDoc, data, options) => {
   handlePreCreateToken(tokenDoc, data, options);
 });
 
-Hooks.on("preUpdateToken", (tokenDoc, changed, options) => {
-  handlePreUpdateToken(tokenDoc, changed, options);
-});
-
-Hooks.on("refreshToken", token => {
-  handleRefreshToken(token);
-});
-
-// Scene & Region reactivity (GM drives persisted updates to avoid multi-client conflicts)
+// Scene & Region reactivity (driven solely by activeGM with debounce/serialization)
 Hooks.on("updateScene", (scene, changed) => {
   if ( scene.id === canvas.scene?.id && depthGuides.visible ) {
     depthGuides.render();
   }
-  if ( !game.user?.isGM ) return;
+  if ( !game.users?.activeGM?.isSelf ) return;
   const flagChanged = changed?.flags && (MODULE_ID in changed.flags);
   const gridChanged = "grid" in (changed ?? {});
   if ( !flagChanged && !gridChanged ) return;
 
   const config = getSceneConfig(scene);
-  if ( config.enabled ) recalculateSceneTokens(scene);
-  else if ( flagChanged && changed.flags[MODULE_ID]?.enabled === false ) resetSceneTokens(scene);
+  if ( config.enabled ) scheduleSceneSync(scene, "recalculate");
+  else if ( flagChanged && changed.flags[MODULE_ID]?.enabled === false ) scheduleSceneSync(scene, "reset");
 });
 
 const onRegionTopologyChanged = doc => {
-  if ( !game.user?.isGM ) return;
+  if ( !game.users?.activeGM?.isSelf ) return;
   const scene = doc?.parent?.documentName === "Scene"
     ? doc.parent
     : (doc?.scene ?? doc?.region?.parent);
   if ( !scene || !getSceneConfig(scene).enabled ) return;
-  recalculateSceneTokens(scene);
+  scheduleSceneSync(scene, "recalculate");
 };
 
 Hooks.on("createRegionBehavior", onRegionTopologyChanged);
@@ -109,10 +178,8 @@ Hooks.on("updateRegion", (region, changed) => {
 });
 Hooks.on("deleteRegion", onRegionTopologyChanged);
 
-Hooks.on("canvasReady", () => {
-  if ( depthGuides.visible ) depthGuides.render();
-});
-
 Hooks.on("canvasTearDown", () => {
+  const wasVisible = depthGuides.visible;
   depthGuides.destroy();
+  if ( wasVisible ) ui.controls?.render({ reset: true });
 });

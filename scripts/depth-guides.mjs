@@ -6,6 +6,11 @@ const GUIDE_COLOR_HORIZON = 0x38bdf8;
 const GUIDE_COLOR_FOREGROUND = 0xf59e0b;
 const GUIDE_COLOR_GRID = 0xe2e8f0;
 
+function createCanvasText(text, style) {
+  const TextClass = foundry?.canvas?.containers?.PreciseText ?? PIXI.Text;
+  return new TextClass(text, style);
+}
+
 /**
  * Interactive PIXI overlay on canvas.interface allowing GMs to visualize and drag
  * Horizon & Foreground depth lines directly over Theater of the Mind artwork.
@@ -42,7 +47,7 @@ class DepthGuidesOverlay {
   }
 
   /**
-   * Destroy PIXI overlay and clean up stage listeners.
+   * Destroy PIXI overlay, reset visibility state, and clean up stage listeners.
    */
   destroy() {
     this.#detachStageDragListeners();
@@ -54,6 +59,7 @@ class DepthGuidesOverlay {
     this.#horizonHandle = null;
     this.#foregroundHandle = null;
     this.#labels = [];
+    this.#visible = false;
     this.#dragging = null;
     this.#previewNormalizedY = null;
   }
@@ -70,8 +76,12 @@ class DepthGuidesOverlay {
       this.#container = new PIXI.Container();
       this.#container.name = "proscenium-depth-guides";
       this.#container.zIndex = 9999;
+      this.#container.sortableChildren = true;
+
       this.#graphics = new PIXI.Graphics();
+      this.#graphics.zIndex = 0;
       this.#container.addChild(this.#graphics);
+
       this.#horizonHandle = this.#createHandle("horizonY", GUIDE_COLOR_HORIZON);
       this.#foregroundHandle = this.#createHandle("foregroundY", GUIDE_COLOR_FOREGROUND);
       this.#container.addChild(this.#horizonHandle, this.#foregroundHandle);
@@ -90,16 +100,17 @@ class DepthGuidesOverlay {
     const handle = new PIXI.Container();
     handle.eventMode = "static";
     handle.cursor = "ns-resize";
+    handle.zIndex = 20;
 
     const pill = new PIXI.Graphics();
-    pill.beginFill(0x0f172a, 0.9);
+    pill.beginFill(0x0f172a, 0.92);
     pill.lineStyle(2, color, 1);
-    pill.drawRoundedRect(-110, -14, 220, 28, 14);
+    pill.drawRoundedRect(-120, -16, 240, 32, 16);
     pill.endFill();
 
-    const text = new PIXI.Text("", {
+    const text = createCanvasText("", {
       fontFamily: "Signika, sans-serif",
-      fontSize: 13,
+      fontSize: 14,
       fontWeight: "600",
       fill: 0xffffff
     });
@@ -138,8 +149,7 @@ class DepthGuidesOverlay {
 
     if ( Number.isFinite(value) ) {
       await canvas.scene.update({
-        [`flags.${MODULE_ID}.${key}`]: value,
-        [`flags.${MODULE_ID}.enabled`]: true
+        [`flags.${MODULE_ID}.${key}`]: value
       });
     }
   };
@@ -166,6 +176,7 @@ class DepthGuidesOverlay {
   #redrawGeometry() {
     if ( !this.#graphics || !canvas?.scene ) return;
     const dims = canvas.dimensions;
+    const uiScale = Math.max(1, Number(dims?.uiScale ?? 1));
     const config = getSceneConfig(canvas.scene);
     if ( this.#dragging && Number.isFinite(this.#previewNormalizedY) ) {
       config[this.#dragging] = this.#previewNormalizedY;
@@ -195,31 +206,34 @@ class DepthGuidesOverlay {
     for ( let i = 1; i < steps; i++ ) {
       const y = horizonPx + ((foregroundPx - horizonPx) * (i / steps));
       const { scale } = computeScaleAtY(y, config, dims);
-      this.#drawDashedLine(g, left, y, right, y, GUIDE_COLOR_GRID, 0.35, 1.5, 10, 10);
+      this.#drawDashedLine(g, left, y, right, y, GUIDE_COLOR_GRID, 0.35, 1.5 * uiScale, 10 * uiScale, 10 * uiScale);
 
-      const tickLabel = new PIXI.Text(`${scale.toFixed(2)}x`, {
+      const tickLabel = createCanvasText(`${scale.toFixed(2)}x`, {
         fontFamily: "Signika, sans-serif",
-        fontSize: 12,
+        fontSize: Math.round(13 * uiScale),
         fill: 0xf8fafc,
         stroke: 0x0f172a,
-        strokeThickness: 3
+        strokeThickness: Math.round(3 * uiScale)
       });
       tickLabel.anchor.set(0, 0.5);
-      tickLabel.position.set(left + 14, y);
+      tickLabel.zIndex = 10;
+      tickLabel.position.set(left + (14 * uiScale), y);
       this.#container.addChild(tickLabel);
       this.#labels.push(tickLabel);
     }
 
     // Horizon & Foreground lines
-    this.#drawDashedLine(g, left, horizonPx, right, horizonPx, GUIDE_COLOR_HORIZON, 0.95, 3, 18, 10);
-    this.#drawDashedLine(g, left, foregroundPx, right, foregroundPx, GUIDE_COLOR_FOREGROUND, 0.95, 3, 18, 10);
+    this.#drawDashedLine(g, left, horizonPx, right, horizonPx, GUIDE_COLOR_HORIZON, 0.95, 3 * uiScale, 18 * uiScale, 10 * uiScale);
+    this.#drawDashedLine(g, left, foregroundPx, right, foregroundPx, GUIDE_COLOR_FOREGROUND, 0.95, 3 * uiScale, 18 * uiScale, 10 * uiScale);
 
     const horizonText = game.i18n.localize("PROSCENIUM.Canvas.HorizonLabel");
     const foregroundText = game.i18n.localize("PROSCENIUM.Canvas.ForegroundLabel");
 
+    this.#horizonHandle.scale.set(uiScale);
     this.#horizonHandle.position.set(centerX, horizonPx);
     this.#horizonHandle._label.text = `${horizonText} — ${config.minScale.toFixed(2)}x`;
 
+    this.#foregroundHandle.scale.set(uiScale);
     this.#foregroundHandle.position.set(centerX, foregroundPx);
     this.#foregroundHandle._label.text = `${foregroundText} — ${config.maxScale.toFixed(2)}x`;
   }

@@ -88,8 +88,8 @@ export function pixelYToNormalized(pixelY, dimensions) {
 
 /**
  * Evaluate interpolation weight w(t) for a normalized depth progress t.
- * For perspective mode, uses rational foreshortening w(t) = t / (1 + k * (1 - t)),
- * which reduces cleanly to linear when k === 0.
+ * For perspective mode, uses rational foreshortening w(t) = t / (1 + k * (1 - t)) inside [0, 1],
+ * with C1-continuous tangent extrapolation outside [0, 1] when unclamped.
  * @param {number} t
  * @param {"perspective"|"linear"} curve
  * @param {number} depthStrength
@@ -97,6 +97,8 @@ export function pixelYToNormalized(pixelY, dimensions) {
  */
 export function evaluateDepthWeight(t, curve, depthStrength) {
   if ( curve !== CURVE_TYPES.PERSPECTIVE || depthStrength <= 0 ) return t;
+  if ( t < 0 ) return t / (1 + depthStrength);
+  if ( t > 1 ) return 1 + ((1 + depthStrength) * (t - 1));
   const denominator = 1 + (depthStrength * (1 - t));
   if ( denominator <= 1e-6 ) return 0;
   return t / denominator;
@@ -107,30 +109,27 @@ export function evaluateDepthWeight(t, curve, depthStrength) {
  * @param {number} y
  * @param {ReturnType<typeof normalizeSceneConfig>} config
  * @param {{sceneY?: number, sceneHeight?: number, y?: number, height?: number}} dimensions
- * @returns {{scale: number, t: number, weight: number}}
+ * @returns {{scale: number, t: number, weight: number, inverted: boolean}}
  */
 export function computeScaleAtY(y, config, dimensions) {
   const { horizonPx, foregroundPx } = resolveDepthLinesPixels(config, dimensions);
   const span = foregroundPx - horizonPx;
+  const inverted = span < 0;
   if ( Math.abs(span) < 1e-3 ) {
-    const mid = clampNumber((config.minScale + config.maxScale) / 2, SCALE_BOUNDS.MIN, SCALE_BOUNDS.MAX);
-    return { scale: mid, t: 0.5, weight: 0.5 };
+    const mid = roundTo(clampNumber((config.minScale + config.maxScale) / 2, SCALE_BOUNDS.MIN, SCALE_BOUNDS.MAX), 4);
+    return { scale: mid, t: 0.5, weight: 0.5, inverted: false };
   }
 
   let t = (y - horizonPx) / span;
   if ( config.clamp ) t = clampNumber(t, 0, 1);
 
-  const clampedT = clampNumber(t, 0, 1);
-  let weight = evaluateDepthWeight(clampedT, config.curve, config.depthStrength);
-  if ( !config.clamp && (t < 0 || t > 1) ) {
-    weight = t;
-  }
-
+  const weight = evaluateDepthWeight(t, config.curve, config.depthStrength);
   const rawScale = config.minScale + ((config.maxScale - config.minScale) * weight);
   return {
     scale: roundTo(clampNumber(rawScale, SCALE_BOUNDS.MIN, SCALE_BOUNDS.MAX), 4),
     t: roundTo(t, 4),
-    weight: roundTo(weight, 4)
+    weight: roundTo(weight, 4),
+    inverted
   };
 }
 
@@ -215,13 +214,15 @@ export function getAnchorPoint(rect, anchorMode) {
  * Given a token's base metrics, current pixel rect, anchor mode, target scale, and grid dimensions,
  * compute the exact updated TokenDocument fields that preserve the anchor point without drift.
  * @param {{
- *   base: {width: number, height: number, scaleX: number, scaleY: number},
+ *   base: {width: number, height: number, scaleX: number, scaleY: number, sort?: number},
  *   currentRect: {x: number, y: number, widthPx: number, heightPx: number},
  *   gridSize: {sizeX: number, sizeY: number},
+ *   getPixelSize?: (width: number, height: number) => {widthPx: number, heightPx: number},
  *   targetScale: number,
  *   scalingTarget: "dimensions"|"texture",
  *   anchorMode: "center"|"feet",
  *   autoSort: boolean,
+ *   invertSort?: boolean,
  *   sortOffset?: number
  * }} params
  * @returns {{
@@ -239,10 +240,12 @@ export function computeTokenPerspectiveTransform({
   base,
   currentRect,
   gridSize,
+  getPixelSize,
   targetScale,
   scalingTarget,
   anchorMode,
   autoSort,
+  invertSort = false,
   sortOffset = 0
 }) {
   const anchor = getAnchorPoint(currentRect, anchorMode);
@@ -261,8 +264,9 @@ export function computeTokenPerspectiveTransform({
   if ( scalingTarget === SCALING_MODES.DIMENSIONS ) {
     width = roundTo(Math.max(SCALE_BOUNDS.MIN, base.width * targetScale), 4);
     height = roundTo(Math.max(SCALE_BOUNDS.MIN, base.height * targetScale), 4);
-    const newWidthPx = width * gridSize.sizeX;
-    const newHeightPx = height * gridSize.sizeY;
+    const { widthPx: newWidthPx, heightPx: newHeightPx } = typeof getPixelSize === "function"
+      ? getPixelSize(width, height)
+      : { widthPx: width * gridSize.sizeX, heightPx: height * gridSize.sizeY };
     x = roundTo(anchor.x - (newWidthPx / 2), 2);
     y = anchorMode === ANCHOR_MODES.FEET
       ? roundTo(anchor.y - newHeightPx, 2)
@@ -272,7 +276,10 @@ export function computeTokenPerspectiveTransform({
     scaleY = roundTo(signY * absBaseScaleY * targetScale, 4);
   }
 
-  const sort = autoSort ? Math.round(anchor.y) + Math.round(sortOffset) : 0;
+  const sortBase = invertSort ? -anchor.y : anchor.y;
+  const sort = autoSort
+    ? Math.round(sortBase) + Math.round(sortOffset)
+    : (Number.isFinite(Number(base.sort)) ? Math.round(Number(base.sort)) : 0);
 
   return { x, y, width, height, scaleX, scaleY, sort, anchor };
 }

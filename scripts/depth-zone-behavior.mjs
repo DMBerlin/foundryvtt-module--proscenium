@@ -29,7 +29,7 @@ export class DepthZoneRegionBehaviorType extends RegionBehaviorType {
         initial: 0.75,
         min: SCALE_BOUNDS.MIN,
         max: SCALE_BOUNDS.MAX,
-        step: 0.05
+        step: 0.01
       }),
       scaleMultiplier: new fields.NumberField({
         required: true,
@@ -37,7 +37,7 @@ export class DepthZoneRegionBehaviorType extends RegionBehaviorType {
         initial: 1.0,
         min: SCALE_BOUNDS.MIN,
         max: SCALE_BOUNDS.MAX,
-        step: 0.05
+        step: 0.01
       }),
       minScale: new fields.NumberField({
         required: true,
@@ -45,7 +45,7 @@ export class DepthZoneRegionBehaviorType extends RegionBehaviorType {
         initial: 0.5,
         min: SCALE_BOUNDS.MIN,
         max: SCALE_BOUNDS.MAX,
-        step: 0.05
+        step: 0.01
       }),
       maxScale: new fields.NumberField({
         required: true,
@@ -53,7 +53,7 @@ export class DepthZoneRegionBehaviorType extends RegionBehaviorType {
         initial: 1.2,
         min: SCALE_BOUNDS.MIN,
         max: SCALE_BOUNDS.MAX,
-        step: 0.05
+        step: 0.01
       }),
       curve: new fields.StringField({
         required: true,
@@ -69,7 +69,7 @@ export class DepthZoneRegionBehaviorType extends RegionBehaviorType {
         initial: 1.5,
         min: 0,
         max: 20,
-        step: 0.1
+        step: 0.01
       }),
       sortOffset: new fields.NumberField({
         required: true,
@@ -85,4 +85,41 @@ export class DepthZoneRegionBehaviorType extends RegionBehaviorType {
       })
     };
   }
+}
+
+const MODE_FIELD_MAP = Object.freeze({
+  [ZONE_MODES.FIXED]: new Set(["system.scale"]),
+  [ZONE_MODES.MULTIPLIER]: new Set(["system.scaleMultiplier"]),
+  [ZONE_MODES.GRADIENT]: new Set(["system.minScale", "system.maxScale", "system.curve", "system.depthStrength"])
+});
+
+const ALL_MODE_SPECIFIC_FIELDS = [
+  "system.scale",
+  "system.scaleMultiplier",
+  "system.minScale",
+  "system.maxScale",
+  "system.curve",
+  "system.depthStrength"
+];
+
+/**
+ * Toggle visibility of mode-specific fields inside RegionBehaviorConfig for Depth Zone behaviors.
+ * @param {HTMLElement} element
+ */
+export function syncDepthZoneConfigFields(element) {
+  if ( !element ) return;
+  const modeSelect = element.querySelector('select[name="system.mode"]');
+  if ( !modeSelect ) return;
+
+  const updateVisibility = () => {
+    const activeSet = MODE_FIELD_MAP[modeSelect.value] ?? MODE_FIELD_MAP[ZONE_MODES.FIXED];
+    for ( const fieldName of ALL_MODE_SPECIFIC_FIELDS ) {
+      const input = element.querySelector(`[name="${fieldName}"]`);
+      const group = input?.closest(".form-group");
+      if ( group ) group.hidden = !activeSet.has(fieldName);
+    }
+  };
+
+  updateVisibility();
+  modeSelect.addEventListener("change", updateVisibility);
 }
