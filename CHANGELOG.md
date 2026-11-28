@@ -10,6 +10,10 @@ Não edite as seções de versão à mão.
 
 ## Unreleased
 
+## v0.3.0 - 2026-11-28
+
+**Compatibilidade:** Foundry VTT (mínimo 14, verificado 14.370)
+
 ### Added
 
 - Opção por token "Ignorar Proscenium" (flags.proscenium.exclude) na aba Aparência da configuração de token e do protótipo.
