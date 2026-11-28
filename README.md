@@ -63,7 +63,7 @@ The API lives at `game.modules.get("proscenium").api`:
 | `getScaleAt(scene, {x, y}, {elevation, level})` | Returns `{scale, sortOffset, inverted, zone}` for a point, including Depth Zones. |
 | `isTokenExcluded(tokenDocument)` | Whether a token has opted out. |
 | `recalculateSceneTokens(scene, {duration})` | GM only. Re-applies perspective to every token that has not opted out. Returns the number of tokens the server updated. |
-| `resetSceneTokens(scene, {duration})` | GM only. Restores every token to its saved base size. Returns the number of tokens the server updated. |
+| `resetSceneTokens(scene, {duration})` | GM only. Restores every token to its saved base size. Returns the number of tokens whose saved base was released; tokens whose restore was blocked keep it. |
 | `openCalibration({scene})` / `closeCalibration()` | Opens or closes the canvas calibration. |
 | `toggleGuides(force)` | **Deprecated** since 0.3.0. Use `openCalibration` / `closeCalibration`. |
 
@@ -83,7 +83,7 @@ To opt a token out from code, set the flag `flags.proscenium.exclude = true`. Pr
 - Designed for side-view or three-quarter "stage" art. On top-down battle maps, perspective scaling is usually not what you want.
 - Proscenium changes token `width`, `height`, `texture.scaleX`, `texture.scaleY`, and `sort`. Other modules that set those same fields on every update can fight with it. Use the per-token opt-out for such tokens.
 - Moving, creating, and resizing tokens works for every user. Recalculating a whole scene (after calibration, Depth Zone edits, or scene resizing) is done only by a GM who is connected when the change happens; it is not replayed later. To catch up, a GM can run `game.modules.get("proscenium").api.recalculateSceneTokens(canvas.scene)`.
-- When a size restore (opt-out or reset) is blocked by a system or module that vetoes token movement, Proscenium keeps the saved base and shows a warning, so you can retry.
+- When a size restore (opt-out or reset) is blocked by a system or module that vetoes token movement, Proscenium keeps the saved base and shows a warning, so you can retry. The **Restore Base Token Sizes** button stays available until every token is restored.
 
 ## Uninstalling
 
