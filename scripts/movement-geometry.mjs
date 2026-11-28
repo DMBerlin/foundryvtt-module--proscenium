@@ -149,7 +149,8 @@ export function isWithinSegment(segment, placement, centerOf) {
  *   - completed: every waypoint was reached
  *   - unknown: movement fields were committed without a core movement record
  * @property {number} pendingCount  Explicit waypoints the core has not reached (the ones it resubmits on continuation)
- * @property {Footprint[]} [passed]   For a constrained move, the non-intermediate waypoints the core accepted, in order
+ * @property {Footprint[]} [passed]   For a constrained or checkpoint move, the non-intermediate waypoints the core
+ *   accepted, in order
  */
 
 /**
@@ -163,18 +164,19 @@ export function getMovementOutcome(move, moved) {
   const pendingCount = move?.pending?.waypoints?.filter(w => !w.intermediate).length ?? 0;
   if ( !move ) return { kind: moved ? "unknown" : "vetoed", pendingCount };
   if ( !moved ) return { kind: "planned", pendingCount };
-  if ( move.constrained ) {
-    const passed = move.passed?.waypoints?.filter(w => !w.intermediate);
-    return { kind: "constrained", pendingCount: 0, ...(passed ? { passed } : {}) };
-  }
-  return { kind: pendingCount ? "checkpoint" : "completed", pendingCount };
+  const passed = move.passed?.waypoints?.filter(w => !w.intermediate);
+  const withPassed = passed ? { passed } : {};
+  if ( move.constrained ) return { kind: "constrained", pendingCount: 0, ...withPassed };
+  if ( pendingCount ) return { kind: "checkpoint", pendingCount, ...withPassed };
+  return { kind: "completed", pendingCount };
 }
 
 /**
  * The index of the waypoint whose segment the core stopped in, or -1 when it stopped before the first one.
  * After a checkpoint with `p` of `n` explicit waypoints still pending, the token is on segment `n - p` or exactly at
  * the waypoint before it. A constrained move can stop anywhere, even off the line once the core snaps the stop to the
- * grid, so it is located by matching the accepted path to the submitted waypoints in order.
+ * grid, and a checkpoint can share its position with the next waypoint, so whenever the core reports the accepted
+ * path it is located by matching that path to the submitted waypoints in order.
  * @param {ReturnType<typeof getSegments>} segments
  * @param {MovementOutcome} outcome
  * @param {Footprint} placement  The accepted placement
@@ -193,6 +195,7 @@ export function selectReachedWaypoint(segments, outcome, placement, centerOf) {
       for ( let k = n - 1; k >= 0; k-- ) if ( isWithinSegment(segments[k], placement, centerOf) ) return k;
       return -1;
   }
+  if ( outcome.passed ) return matchAcceptedPath(segments, outcome.passed);
   const k = Math.min(Math.max(n - (outcome.pendingCount || 1), 0), n - 1);
   return isWithinSegment(segments[k], placement, centerOf) ? k : k - 1;
 }

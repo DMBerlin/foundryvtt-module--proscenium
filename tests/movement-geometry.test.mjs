@@ -76,6 +76,15 @@ test("getSizeEdits reports only the axes a waypoint changes, and selectReachedWa
   assert.equal(reached(snapped(at(550, 2, 1), { ...at(600, 2, 1), x: 430 }), true, at(600, 2, 1)), 1);
   assert.equal(reached(snapped({ ...at(500, 2, 1), x: 470 }), true, at(500, 2, 1)), 0);
   assert.equal(reached(snapped(at(550, 2, 1), { ...at(560, 1, 1), intermediate: true }), true, at(550, 2, 1)), 0);
+  // At a checkpoint the accepted path tells an endpoint from a next waypoint that only changes size or elevation
+  const inPlace = getSegments(origin, resolveWaypoints(origin, [{ x: 500, y: 500, width: 2, height: 2 },
+    { elevation: 10, width: 3, height: 3 }]), centerOf);
+  const checkpoint = (...passed) => ({ pending: { waypoints: [{}] }, passed: { waypoints: passed } });
+  const stop = { x: 500, y: 500, width: 2, height: 2 };
+  assert.equal(selectReachedWaypoint(inPlace, getMovementOutcome(checkpoint(stop), true), stop, centerOf), 0);
+  // A Region checkpoint one pixel into a leg already carries that leg's size
+  assert.equal(reached({ ...checkpoint(at(550, 2, 1), at(551, 2, 1)), pending: { waypoints: [{}, {}] } }, true,
+    at(551, 2, 1)), 1);
   // Planned and vetoed moves reach nothing; intermediate waypoints are not counted as pending
   assert.deepEqual(getMovementOutcome(pending(3), false), { kind: "planned", pendingCount: 3 });
   assert.deepEqual(getMovementOutcome(undefined, false), { kind: "vetoed", pendingCount: 0 });
