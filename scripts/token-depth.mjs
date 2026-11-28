@@ -32,6 +32,8 @@ const MAX_PENDING_RESIZES = 100;
 
 /** Tolerance when comparing grid-unit dimensions accepted by the core against the requested ones. */
 const DIMENSION_EPSILON = 1e-6;
+const RESTORE_VETOED_KEY = "PROSCENIUM.Notifications.RestoreVetoed";
+const UNDO_VETOED_KEY = "PROSCENIUM.Notifications.UndoVetoed";
 /** Pixel tolerance for matching accepted placements to requested ones (the core rounds x/y to integers). */
 const POSITION_TOLERANCE_PX = 2;
 
@@ -572,9 +574,9 @@ function restoreExcludedTokenUpdate(tokenDoc, changed, options) {
  * Build the reconcile state of a restore: the footprint it must land on for its flag changes to be kept.
  * @param {TokenDocument} tokenDoc
  * @param {object} geometry  The requested geometry; omitted fields keep their source values
- * @param {{injectedMovement?: object|null}} [options]
+ * @param {{injectedMovement?: object|null, notifyKey?: string|null}} [options]
  */
-function createRestoreState(tokenDoc, geometry, { injectedMovement = null } = {}) {
+function createRestoreState(tokenDoc, geometry, { injectedMovement = null, notifyKey = RESTORE_VETOED_KEY } = {}) {
   const src = tokenDoc._source;
   const requiresGeometry = ["x", "y", "width", "height"].some(k => k in geometry);
   const expected = requiresGeometry
@@ -585,19 +587,30 @@ function createRestoreState(tokenDoc, geometry, { injectedMovement = null } = {}
       height: geometry.height ?? src.height
     }
     : null;
-  return { kind: "restore", requiresGeometry, expected, injectedMovement };
+  return { kind: "restore", requiresGeometry, expected, injectedMovement, notifyKey };
 }
 
 /**
- * Whether an Undo replays a history snapshot that brings back a stored base. Such a snapshot already holds the
- * exact geometry, texture scale, sort, and base the token had, so it must be applied verbatim.
+ * Prepare a native Undo. The core replays the exact texture scale, sort, and flags the forward update touched and
+ * teleports the token back to its recorded origin, so the snapshot is applied verbatim. If the core vetoes that
+ * teleport, the snapshot's perspective fields are dropped so they never disagree with the geometry kept.
+ * @param {TokenDocument} tokenDoc
  * @param {object} changed
  * @param {object} options
  */
-function isBaseRestoringUndo(changed, options) {
-  if ( !options.isUndo ) return false;
-  const restoredBase = changed.flags?.[MODULE_ID]?.base ?? changed[`flags.${MODULE_ID}.base`];
-  return Boolean(restoredBase) && (typeof restoredBase === "object") && Number.isFinite(restoredBase.width);
+function prepareUndo(tokenDoc, changed, options) {
+  const flagChanges = changed.flags?.[MODULE_ID];
+  const restoredBase = flagChanges?.base ?? changed[`flags.${MODULE_ID}.base`];
+  const restoresBase = Boolean(restoredBase) && (typeof restoredBase === "object")
+    && Number.isFinite(restoredBase.width);
+  // A stored base and an opt-out never coexist: the core only records flag deletions per namespace, so an
+  // opt-out that set `exclude` on a token without it is not reverted by the replayed snapshot.
+  if ( restoresBase && isTokenExcluded(tokenDoc) && !(flagChanges && ("exclude" in flagChanges)) ) {
+    setNestedProperty(changed, `flags.${MODULE_ID}.exclude`, createForcedDeletion());
+  }
+  const origin = options.movement?.[tokenDoc.id]?.waypoints?.at(-1);
+  if ( !origin ) return null;
+  return createRestoreState(tokenDoc, origin, { notifyKey: restoresBase ? UNDO_VETOED_KEY : null });
 }
 
 /**
@@ -669,16 +682,9 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
     return options.prosceniumRestore ? createRestoreState(tokenDoc, changed) : null;
   }
   preparedChanges.add(changed);
+  if ( options.isUndo ) return prepareUndo(tokenDoc, changed, options);
 
   const flagChanges = changed.flags?.[MODULE_ID];
-  if ( isBaseRestoringUndo(changed, options) ) {
-    // A stored base and an opt-out never coexist: the core only records flag deletions per namespace, so an
-    // opt-out that set `exclude` on a token without it is not reverted by the replayed snapshot.
-    if ( isTokenExcluded(tokenDoc) && !(flagChanges && ("exclude" in flagChanges)) ) {
-      setNestedProperty(changed, `flags.${MODULE_ID}.exclude`, createForcedDeletion());
-    }
-    return null;
-  }
   const wasExcluded = isTokenExcluded(tokenDoc);
   const willBeExcluded = (flagChanges && ("exclude" in flagChanges)) ? flagChanges.exclude === true : wasExcluded;
   if ( willBeExcluded ) {
@@ -893,9 +899,11 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
     // Also catches a caller-supplied movement for the same token that took precedence over the restore
     if ( state.requiresGeometry && (!moved || !sameFootprint(accepted, state.expected)) ) {
       revertRestoreTransition(changed);
-      console.warn(`${MODULE_ID} | Restoring the base size of Token [${tokenDoc.id}] was vetoed; its stored base is kept.`);
-      globalThis.ui?.notifications?.warn?.(globalThis.game?.i18n?.format?.("PROSCENIUM.Notifications.RestoreVetoed",
-        { name: tokenDoc.name ?? tokenDoc.id }));
+      console.warn(`${MODULE_ID} | The size change of Token [${tokenDoc.id}] was blocked; its perspective data is kept.`);
+      if ( state.notifyKey ) {
+        globalThis.ui?.notifications?.warn?.(globalThis.game?.i18n?.format?.(state.notifyKey,
+          { name: tokenDoc.name ?? tokenDoc.id }));
+      }
     }
     return;
   }

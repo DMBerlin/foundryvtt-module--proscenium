@@ -386,19 +386,53 @@ test("an Undo that brings back a stored base is applied verbatim and clears a ne
   const scene = createMockScene({ gridType: 0 });
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
   const doc = createMockTokenDoc(scene, { x: 450, y: 150, width: 1, height: 1, flags: { proscenium: { exclude: true } } });
-  // Core history snapshot of the opt-out: the old scaled footprint and base, without an `exclude` deletion
-  const snapshot = { x: 475, y: 175, width: 0.5, height: 0.5, sort: 3, texture: { scaleX: 1, scaleY: 1 }, flags: { proscenium: { base } } };
+  // Core history of the opt-out: perspective fields and the old base, plus a displace back to the scaled origin,
+  // but no deletion of the nested `exclude` flag (the core records flag deletions per namespace only)
+  const makeOptions = () => ({ isUndo: true, movement: { [doc.id]: { waypoints: [{ x: 475, y: 175, width: 0.5, height: 0.5, action: "displace" }], method: "undo" } } });
+  const snapshot = { sort: 3, texture: { scaleX: 1, scaleY: 1 }, flags: { proscenium: { base } } };
   const changed = structuredClone(snapshot);
-  assert.equal(prepareTokenPerspectiveUpdate(doc, changed, { isUndo: true }), null);
+  const options = makeOptions();
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
   assert.deepEqual(changed.flags.proscenium.base, base);
-  assert.equal(changed.x, 475);
-  assert.equal(changed.width, 0.5);
+  assert.equal(options.movement[doc.id].waypoints[0].x, 475);
   assert.equal("exclude" in changed.flags.proscenium, true);
+  Object.assign(changed, { x: 475, y: 175, width: 0.5, height: 0.5 });
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.deepEqual(changed.flags.proscenium.base, base);
+
+  // If the core vetoes the teleport, the token stays opted out instead of regaining a base it no longer matches
+  const vetoed = structuredClone(snapshot);
+  reconcileTokenPerspectiveUpdate(doc, vetoed, prepareTokenPerspectiveUpdate(doc, vetoed, makeOptions()));
+  assert.equal("base" in vetoed.flags.proscenium, false);
+  assert.equal("exclude" in vetoed.flags.proscenium, false);
 
   // A snapshot that names the previous `exclude` value is left as recorded
   const explicit = { ...structuredClone(snapshot), flags: { proscenium: { base, exclude: false } } };
-  prepareTokenPerspectiveUpdate(doc, explicit, { isUndo: true });
+  prepareTokenPerspectiveUpdate(doc, explicit, makeOptions());
   assert.equal(explicit.flags.proscenium.exclude, false);
+});
+
+test("a native Undo of a move teleports back verbatim and drops the snapshot if the core vetoes it", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
+  const doc = createMockTokenDoc(scene, { x: 425, y: 725, width: 1.5, height: 1.5, flags: { proscenium: { base } } });
+  // Core history: movement fields become a displace waypoint to the recorded origin (foundry.mjs TokenLayer#storeHistory)
+  const origin = { x: 475, y: 175, width: 0.5, height: 0.5, elevation: 0, action: "displace" };
+  const makeOptions = () => ({ isUndo: true, movement: { [doc.id]: { waypoints: [{ ...origin }], method: "undo" } } });
+  const options = makeOptions();
+  const changed = { sort: 3, texture: { scaleX: 1, scaleY: 1 } };
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  assert.deepEqual(options.movement[doc.id].waypoints[0], origin);
+  assert.equal(changed.flags, undefined);
+  Object.assign(changed, { x: 475, y: 175, width: 0.5, height: 0.5 });
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.equal(changed.sort, 3);
+  assert.equal(changed.texture.scaleX, 1);
+
+  const vetoed = { sort: 3, texture: { scaleX: 1, scaleY: 1 } };
+  reconcileTokenPerspectiveUpdate(doc, vetoed, prepareTokenPerspectiveUpdate(doc, vetoed, makeOptions()));
+  assert.equal("sort" in vetoed, false);
+  assert.equal(vetoed.texture.scaleX, undefined);
 });
 
 test("a movement resumed after a Region checkpoint is not rescaled and carries its pending resize", () => {
