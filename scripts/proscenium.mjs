@@ -196,8 +196,8 @@ Hooks.on("renderRegionBehaviorConfig", (app, element) => {
 });
 
 // Mark copy-pasted tokens so `preCreateToken` can preserve cursor-centered placement
-Hooks.on("pasteToken", (_objects, data, options) => {
-  handlePasteTokenData(data, options);
+Hooks.on("pasteToken", (objects, data, options) => {
+  handlePasteTokenData(data, { cut: options?.cut, sameScene: objects?.[0]?.document?.parent === canvas.scene });
 });
 
 // Token creation hook (initial perspective + base capture)

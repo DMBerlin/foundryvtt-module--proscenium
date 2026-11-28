@@ -325,12 +325,14 @@ function getMovementFields() {
 }
 
 /**
- * Mark pasted token data during `pasteToken` so `preCreateToken` knows the token came from Copy & Paste.
+ * Mark pasted token data during `pasteToken` so `preCreateToken` knows the token was created by a paste.
+ * A cut within the same scene is an update flagged `isPaste` by the core, so only that case is skipped;
+ * copies and cross-scene cuts create new documents and need the marker.
  * @param {object[]} data
- * @param {{cut?: boolean}} [options]
+ * @param {{cut?: boolean, sameScene?: boolean}} [options]
  */
-export function handlePasteTokenData(data, { cut = false } = {}) {
-  if ( cut || !Array.isArray(data) ) return;
+export function handlePasteTokenData(data, { cut = false, sameScene = true } = {}) {
+  if ( (cut && sameScene) || !Array.isArray(data) ) return;
   for ( const item of data ) {
     if ( item?.flags?.[MODULE_ID]?.base ) {
       setNestedProperty(item, `flags.${MODULE_ID}._pasted`, true);

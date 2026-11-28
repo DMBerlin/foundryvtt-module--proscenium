@@ -411,6 +411,19 @@ test("an opt-out whose restored footprint is rejected by the core keeps the toke
   assert.equal(optOut.texture.scaleX, undefined);
 });
 
+test("handlePasteTokenData marks copies and cross-scene cuts but not same-scene cuts", () => {
+  const make = () => [{ flags: { proscenium: { base: { width: 1 } } } }];
+  const copy = make();
+  handlePasteTokenData(copy, { cut: false });
+  assert.equal(copy[0].flags.proscenium._pasted, true);
+  const crossScene = make();
+  handlePasteTokenData(crossScene, { cut: true, sameScene: false });
+  assert.equal(crossScene[0].flags.proscenium._pasted, true);
+  const sameScene = make();
+  handlePasteTokenData(sameScene, { cut: true, sameScene: true });
+  assert.equal(sameScene[0].flags.proscenium._pasted, undefined);
+});
+
 test("resolveScaleAtAnchor lets proscenium.resolveScale listeners adjust and clamps the result", () => {
   const scene = createMockScene();
   const listeners = [];
