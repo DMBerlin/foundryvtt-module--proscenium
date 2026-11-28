@@ -157,6 +157,31 @@
   justify-content: center;
 }
 
+.proscenium-calibration-hud__extra {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.4rem 0 0.5rem;
+}
+
+.proscenium-calibration-hud__extra select {
+  flex: 1;
+  min-width: 0;
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  border: 1px solid rgba(192, 132, 252, 0.45);
+  border-radius: 4px;
+  padding: 0.2rem 0.35rem;
+}
+
+.proscenium-calibration-hud__extra button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.55rem;
+}
+
 .proscenium-calibration-hud__exact {
   margin: 0.35rem 0 0.55rem;
 }

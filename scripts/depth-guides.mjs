@@ -14,8 +14,15 @@ const COLOR_FAR = 0x38bdf8;
 const COLOR_NEAR = 0xf59e0b;
 const COLOR_MID = 0xe2e8f0;
 const COLOR_PROBE = 0x34d399;
+const COLOR_EXTRA = 0xc084fc;
 const PLANE_Y_MIN = -2;
 const PLANE_Y_MAX = 3;
+
+const EXTRA_SHAPES = Object.freeze({
+  CIRCLE: "circle",
+  SQUARE: "square",
+  RECTANGLE: "rectangle"
+});
 
 function createCanvasText(text, style) {
   const TextClass = foundry?.canvas?.containers?.PreciseText ?? PIXI.Text;
@@ -70,12 +77,17 @@ class DepthCalibrationSession {
   #farRef = null;
   #nearRef = null;
   #probeRef = null;
+  #extraRef = null;
 
   // Normalized positions for the interactive calibration stand-ins (never persisted)
   #farRefX = 0.25;
   #nearRefX = 0.75;
   #probeX = 0.5;
   #probeY = 0.55;
+  #extraEnabled = false;
+  #extraShape = EXTRA_SHAPES.RECTANGLE;
+  #extraX = 0.62;
+  #extraY = 0.55;
 
   #hud = null;
   #dragging = null;
@@ -119,6 +131,8 @@ class DepthCalibrationSession {
     this.#draft = { ...baseCfg };
     this.#growthEdited = false;
     this.#saving = false;
+    this.#extraEnabled = false;
+    this.#extraShape = EXTRA_SHAPES.RECTANGLE;
 
     this.#resetStandInPositions();
 
@@ -142,6 +156,8 @@ class DepthCalibrationSession {
     this.#probeX = 0.5;
     const midY = this.#draft ? (this.#draft.horizonY + this.#draft.foregroundY) / 2 : 0.55;
     this.#probeY = clampNumber(midY, 0.05, 0.95);
+    this.#extraX = 0.62;
+    this.#extraY = this.#probeY;
   }
 
   /**
@@ -175,6 +191,8 @@ class DepthCalibrationSession {
     this.#farRef = null;
     this.#nearRef = null;
     this.#probeRef = null;
+    this.#extraRef = null;
+    this.#extraEnabled = false;
 
     if ( this.#hud ) {
       this.#hud.remove();
@@ -289,10 +307,12 @@ class DepthCalibrationSession {
     this.#midLabel.anchor.set(0, 0.5);
     this.#midLabel.zIndex = 10;
 
-    // Interactive reference tokens: Far & Near slide horizontally on their lines; Probe moves freely
+    // Interactive reference tokens: Far & Near slide horizontally; Probe & optional Extra move freely
     this.#farRef = this.#createStandInToken("farRef", COLOR_FAR, 0xbae6fd, "ew-resize", 15);
     this.#nearRef = this.#createStandInToken("nearRef", COLOR_NEAR, 0xfde68a, "ew-resize", 16);
     this.#probeRef = this.#createStandInToken("probe", COLOR_PROBE, 0xa7f3d0, "grab", 18);
+    this.#extraRef = this.#createStandInToken("extra", COLOR_EXTRA, 0xe9d5ff, "grab", 19);
+    this.#extraRef.visible = false;
 
     this.#farHandle = this.#createHandle("horizonY", COLOR_FAR);
     this.#nearHandle = this.#createHandle("foregroundY", COLOR_NEAR);
@@ -302,6 +322,7 @@ class DepthCalibrationSession {
       this.#farRef,
       this.#nearRef,
       this.#probeRef,
+      this.#extraRef,
       this.#farHandle,
       this.#nearHandle
     );
@@ -342,7 +363,7 @@ class DepthCalibrationSession {
         offsetX: token.position.x - local.x,
         offsetY: token.position.y - local.y
       };
-      if ( kind === "probe" ) token.cursor = "grabbing";
+      if ( kind === "probe" || kind === "extra" ) token.cursor = "grabbing";
       this.#attachStageDragListeners();
     });
 
@@ -410,6 +431,11 @@ class DepthCalibrationSession {
       const targetY = local.y + this.#dragging.offsetY;
       this.#probeX = clampNumber((targetX - left) / width, -0.25, 1.25);
       this.#probeY = clampNumber(pixelYToNormalized(targetY, dims), -0.5, 1.5);
+    } else if ( this.#dragging.type === "extra" ) {
+      const targetX = local.x + this.#dragging.offsetX;
+      const targetY = local.y + this.#dragging.offsetY;
+      this.#extraX = clampNumber((targetX - left) / width, -0.25, 1.25);
+      this.#extraY = clampNumber(pixelYToNormalized(targetY, dims), -0.5, 1.5);
     }
 
     this.#redrawAll();
@@ -425,6 +451,9 @@ class DepthCalibrationSession {
   #endDrag() {
     if ( this.#probeRef && !this.#probeRef.destroyed ) {
       this.#probeRef.cursor = this.#probeRef._defaultCursor;
+    }
+    if ( this.#extraRef && !this.#extraRef.destroyed ) {
+      this.#extraRef.cursor = this.#extraRef._defaultCursor;
     }
     this.#dragging = null;
     this.#detachStageDragListeners();
@@ -507,6 +536,18 @@ class DepthCalibrationSession {
         </div>
       </div>
 
+      <div class="proscenium-calibration-hud__extra">
+        <button type="button" data-action="toggle-extra">
+          <i class="fa-solid fa-user-plus" data-extra-icon inert></i>
+          <span data-extra-btn-label>${loc("PROSCENIUM.Canvas.ExtraTokenAdd")}</span>
+        </button>
+        <select data-extra-shape aria-label="${loc("PROSCENIUM.Canvas.ExtraTokenLabel")}" hidden>
+          <option value="${EXTRA_SHAPES.CIRCLE}">${loc("PROSCENIUM.Canvas.ExtraShapes.Circle")}</option>
+          <option value="${EXTRA_SHAPES.SQUARE}">${loc("PROSCENIUM.Canvas.ExtraShapes.Square")}</option>
+          <option value="${EXTRA_SHAPES.RECTANGLE}" selected>${loc("PROSCENIUM.Canvas.ExtraShapes.Rectangle")}</option>
+        </select>
+      </div>
+
       <details class="proscenium-calibration-hud__exact">
         <summary>${loc("PROSCENIUM.Canvas.ExactYToggle")}</summary>
         <div class="proscenium-calibration-hud__grid">
@@ -558,6 +599,15 @@ class DepthCalibrationSession {
       this.#redrawAll();
     });
 
+    // Bind extra token shape selector
+    hud.querySelector("select[data-extra-shape]")?.addEventListener("change", event => {
+      const val = event.target.value;
+      if ( Object.values(EXTRA_SHAPES).includes(val) ) {
+        this.#extraShape = val;
+        this.#redrawAll();
+      }
+    });
+
     // Bind +/- scale nudge & action buttons
     hud.addEventListener("click", event => {
       const nudgeBtn = event.target.closest("button[data-nudge]");
@@ -571,7 +621,11 @@ class DepthCalibrationSession {
 
       const actionBtn = event.target.closest("button[data-action]");
       if ( !actionBtn ) return;
-      if ( actionBtn.dataset.action === "center-standins" ) {
+      if ( actionBtn.dataset.action === "toggle-extra" ) {
+        this.#extraEnabled = !this.#extraEnabled;
+        if ( !this.#extraEnabled && this.#dragging?.type === "extra" ) this.#endDrag();
+        this.#redrawAll();
+      } else if ( actionBtn.dataset.action === "center-standins" ) {
         this.#resetStandInPositions();
         this.#redrawAll();
       } else if ( actionBtn.dataset.action === "cancel" ) {
@@ -603,6 +657,22 @@ class DepthCalibrationSession {
 
     const warning = this.#hud.querySelector("[data-warning]");
     if ( warning ) warning.hidden = !planesAveraged;
+
+    const extraLabel = this.#hud.querySelector("[data-extra-btn-label]");
+    const extraIcon = this.#hud.querySelector("[data-extra-icon]");
+    const extraSelect = this.#hud.querySelector("select[data-extra-shape]");
+    if ( extraLabel ) {
+      extraLabel.textContent = game.i18n.localize(
+        this.#extraEnabled ? "PROSCENIUM.Canvas.ExtraTokenRemove" : "PROSCENIUM.Canvas.ExtraTokenAdd"
+      );
+    }
+    if ( extraIcon ) {
+      extraIcon.className = this.#extraEnabled ? "fa-solid fa-user-minus" : "fa-solid fa-user-plus";
+    }
+    if ( extraSelect ) {
+      extraSelect.hidden = !this.#extraEnabled;
+      extraSelect.value = this.#extraShape;
+    }
   }
 
   #redrawAll() {
@@ -710,6 +780,37 @@ class DepthCalibrationSession {
       zoom
     );
 
+    // 3. Optional Extra Token with selectable shape (circle 1x1, square 1x1, or tall full-body 1x2)
+    if ( this.#extraRef ) {
+      this.#extraRef.visible = this.#extraEnabled;
+      if ( this.#extraEnabled ) {
+        const extraPxX = left + (this.#extraX * width);
+        const extraPxY = sceneTop + (this.#extraY * sceneHeight);
+        const extraResolved = resolveScaleAtAnchor(
+          this.#scene,
+          { x: extraPxX, y: extraPxY },
+          probeElevation,
+          canvas.level?.id ?? null,
+          this.#draft
+        );
+        const extraSize = computeReferencePixelSize(this.#scene, extraResolved.scale, scalingTarget);
+        const extraH = this.#extraShape === EXTRA_SHAPES.RECTANGLE ? extraSize.heightPx * 2 : extraSize.heightPx;
+        const extraTitle = game.i18n.localize("PROSCENIUM.Canvas.ExtraTokenLabel");
+        const extraZoneTag = extraResolved.zone ? ` [${game.i18n.localize("PROSCENIUM.Canvas.ProbeZoneTag")}]` : "";
+        this.#updateStandInToken(
+          this.#extraRef,
+          extraPxX,
+          extraPxY,
+          extraSize.widthPx,
+          extraH,
+          `${extraTitle} — ${extraResolved.scale.toFixed(2)}×${extraZoneTag}`,
+          uiScale,
+          zoom,
+          this.#extraShape
+        );
+      }
+    }
+
     // Separate plane grab handles horizontally if planes are close
     const handleOffset = handlesClose ? (135 * uiScale) : 0;
     const farText = game.i18n.localize("PROSCENIUM.Canvas.FarLabel");
@@ -724,7 +825,7 @@ class DepthCalibrationSession {
     this.#nearHandle._label.text = `${nearText} — ${nearDisplayScale.toFixed(2)}×`;
   }
 
-  #updateStandInToken(token, x, y, w, h, labelText, uiScale, zoom) {
+  #updateStandInToken(token, x, y, w, h, labelText, uiScale, zoom, shape = "rounded") {
     if ( !token ) return;
     const isFeet = this.#draft?.anchorMode === ANCHOR_MODES.FEET;
     const topY = isFeet ? -h : -(h / 2);
@@ -738,19 +839,36 @@ class DepthCalibrationSession {
     const g = token._graphic;
     g.clear();
 
-    // 1x1 Reference bounding frame
+    // Reference bounding frame according to shape
     g.beginFill(color, 0.18);
     g.lineStyle(2 * uiScale, color, 0.9);
-    g.drawRoundedRect(-halfW, topY, w, h, Math.min(w, h) * 0.12);
+    if ( shape === EXTRA_SHAPES.CIRCLE ) {
+      g.drawCircle(0, centerY, Math.min(w, h) / 2);
+    } else if ( shape === EXTRA_SHAPES.SQUARE ) {
+      g.drawRect(-halfW, topY, w, h);
+    } else {
+      g.drawRoundedRect(-halfW, topY, w, h, Math.min(w, h) * 0.12);
+    }
     g.endFill();
 
     // Standing figure silhouette inside frame
-    const headR = Math.min(w, h) * 0.16;
-    const headY = centerY - (h * 0.22);
+    const headR = Math.min(w, h) * (shape === EXTRA_SHAPES.RECTANGLE ? 0.18 : 0.16);
+    const headY = shape === EXTRA_SHAPES.RECTANGLE ? topY + (h * 0.2) : centerY - (h * 0.22);
     g.beginFill(color, 0.65);
     g.lineStyle(0);
     g.drawCircle(0, headY, headR);
-    g.drawRoundedRect(-(w * 0.22), headY + headR + (h * 0.04), w * 0.44, h * 0.42, headR * 0.7);
+    if ( shape === EXTRA_SHAPES.RECTANGLE ) {
+      // Full-body torso + legs proportions for tall 1x2 standee
+      const torsoTop = headY + headR + (h * 0.02);
+      g.drawRoundedRect(-(w * 0.24), torsoTop, w * 0.48, h * 0.34, headR * 0.5);
+      const legTop = torsoTop + (h * 0.32);
+      const legW = w * 0.18;
+      const legH = h * 0.32;
+      g.drawRoundedRect(-(w * 0.21), legTop, legW, legH, legW * 0.35);
+      g.drawRoundedRect((w * 0.21) - legW, legTop, legW, legH, legW * 0.35);
+    } else {
+      g.drawRoundedRect(-(w * 0.22), headY + headR + (h * 0.04), w * 0.44, h * 0.42, headR * 0.7);
+    }
     g.endFill();
 
     // Small anchor dot right on the sampling point (0, 0)

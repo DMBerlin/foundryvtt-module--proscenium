@@ -12,6 +12,14 @@
       "RefCaption": "1×1 ref",
       "ProbeLabel": "Test Token",
       "ProbeZoneTag": "Zone",
+      "ExtraTokenLabel": "Extra Token",
+      "ExtraTokenAdd": "Add Extra Token",
+      "ExtraTokenRemove": "Remove Extra Token",
+      "ExtraShapes": {
+        "Circle": "Circle (1×1)",
+        "Square": "Square (1×1)",
+        "Rectangle": "Tall / Full-Body (1×2)"
+      },
       "CalibrationTitle": "Proscenium — Depth Calibration",
       "CalibrationHint": "Drag Far & Near lines vertically, slide their ref tokens horizontally, or move the green Test Token freely. Press Esc to cancel.",
       "CoincidentWarning": "Far and Near planes overlap — tokens use the averaged scale.",

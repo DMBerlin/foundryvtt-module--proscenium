@@ -16,3 +16,4 @@ Não edite as seções de versão à mão.
 - Escala híbrida inteligente (`width`/`height` em cenas Gridless, `texture.scaleX`/`scaleY` em cenas com grid), preservação de tamanho base e espelhamento, ordenação Z automática (`sort`) e preview em tempo real durante o arrasto de tokens.
 - Modo de Calibração Transacional no Canvas com linhas arrastáveis de Fundo e Frente, tokens de referência 1×1 deslizáveis, 3º Token Teste livre com preview de Zonas de Profundidade e HUD flutuante com `Aplicar`/`Salvar`/`Cancelar`/`Esc`.
 - Suporte nativo a Zonas de Profundidade via `RegionBehavior` (`proscenium.depthZone`) com modos Escala Fixa, Gradiente Local e Multiplicador, além de localização completa em `en` e `pt-BR`.
+- Token Extra opcional na calibração de profundidade com seleção de formato (Circular 1×1, Quadrado 1×1 e Retangular/Corpo Inteiro 1×2).

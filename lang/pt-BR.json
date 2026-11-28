@@ -12,6 +12,14 @@
       "RefCaption": "Ref. 1×1",
       "ProbeLabel": "Token Teste",
       "ProbeZoneTag": "Zona",
+      "ExtraTokenLabel": "Token Extra",
+      "ExtraTokenAdd": "Adicionar Token Extra",
+      "ExtraTokenRemove": "Remover Token Extra",
+      "ExtraShapes": {
+        "Circle": "Circular (1×1)",
+        "Square": "Quadrado (1×1)",
+        "Rectangle": "Retangular / Corpo Inteiro (1×2)"
+      },
       "CalibrationTitle": "Proscenium — Calibração de Profundidade",
       "CalibrationHint": "Arraste as linhas de Fundo/Frente verticalmente, deslize os tokens de referência na linha ou mova o Token Teste verde livremente. Esc cancela.",
       "CoincidentWarning": "Os planos de Fundo e Frente estão sobrepostos — usando escala média.",
