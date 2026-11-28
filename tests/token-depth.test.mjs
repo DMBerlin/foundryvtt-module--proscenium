@@ -338,6 +338,42 @@ test("TokenDocument#resize keeps the center it already computed and partial wayp
   assert.ok(Math.abs(last.x - first.x) <= 1, `expected x near ${first.x}, got ${last.x}`);
 });
 
+test("a resize in the middle of a path applies from that waypoint on, and a one-axis resize keeps the other axis", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+
+  // The first waypoint resizes in place (scale 1.0 there); the second inherits that size further down
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const options = { movement: { [doc.id]: { waypoints: [{ x: 400, y: 400, width: 2, height: 2 }, { y: 600 }] } } };
+  const changed = {};
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  const [first, second] = options.movement[doc.id].waypoints;
+  assert.deepEqual({ w: first.width, h: first.height }, { w: 2, h: 2 });
+  assert.ok(second.width > 2, `expected the inherited resize to grow further down, got ${second.width}`);
+
+  // The core stops at the first waypoint: its resize is already applied there and is kept
+  Object.assign(changed, { x: first.x, y: first.y, width: first.width, height: first.height });
+  const stopped = { ...state, options: { _movement: { [doc.id]: { id: "m", pending: { waypoints: [{ ...second }] } } } } };
+  reconcileTokenPerspectiveUpdate(doc, changed, stopped);
+  assert.equal(changed.flags.proscenium.base.width, 2);
+
+  // The core refuses the whole path: nothing changes
+  const refused = {};
+  const refusedState = prepareTokenPerspectiveUpdate(doc, refused,
+    { movement: { [doc.id]: { waypoints: [{ x: 400, y: 400, width: 2, height: 2 }, { y: 600 }] } } });
+  for ( const k of ["x", "y", "width", "height"] ) delete refused[k];
+  reconcileTokenPerspectiveUpdate(doc, refused, refusedState);
+  assert.equal(refused.flags.proscenium.base.width, 1);
+
+  // Only the width is edited: the base height is untouched
+  const doc2 = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const oneAxis = {};
+  const oneAxisOptions = { movement: { [doc2.id]: { waypoints: [{ x: 400, y: 600, width: 2 }] } } };
+  prepareTokenPerspectiveUpdate(doc2, oneAxis, oneAxisOptions);
+  assert.equal(oneAxis.flags.proscenium.base.height, 1);
+  assert.ok(oneAxis.flags.proscenium.base.width > 1);
+});
+
 test("a resize on the final waypoint is committed only when the core reaches that waypoint", () => {
   const scene = createMockScene({ gridType: 0 });
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };

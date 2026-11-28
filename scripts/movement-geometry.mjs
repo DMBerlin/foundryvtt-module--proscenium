@@ -71,41 +71,59 @@ export function getAnchorFootprint(raw, resolved, previous) {
 }
 
 /**
- * The last segment of a waypoint path, resolving omitted waypoint fields from the previous point like the core does.
- * `from` and `to` are pivot centers in pixels; `end` is the final waypoint's rounded top-left position.
+ * The size each waypoint asks for, per axis: only fields a waypoint sets to a value different from the size it
+ * inherits count as a resize, so a one-axis edit never rewrites the other axis.
+ * @param {Partial<Footprint>[]} waypoints  The waypoints as requested
+ * @param {Footprint[]} resolved            The same waypoints after {@link resolveWaypoints}
+ * @param {Footprint} origin
+ * @returns {({width?: number, height?: number}|null)[]}
+ */
+export function getSizeEdits(waypoints, resolved, origin) {
+  return waypoints.map((raw, i) => {
+    const previous = resolved[i - 1] ?? origin;
+    const edit = {};
+    if ( (raw.width !== undefined) && (raw.width !== previous.width) ) edit.width = raw.width;
+    if ( (raw.height !== undefined) && (raw.height !== previous.height) ) edit.height = raw.height;
+    return Object.keys(edit).length ? edit : null;
+  });
+}
+
+/**
+ * The segments of a waypoint path, resolving omitted waypoint fields from the previous point like the core does.
+ * `from` and `to` are pivot centers in pixels; `end` is the waypoint's rounded top-left position.
  * @param {Footprint} origin       The token's current placement
  * @param {Partial<Footprint>[]} waypoints
  * @param {CenterFn} centerOf      Pivot of a placement (the core uses `TokenDocument#getCenterPoint`)
  */
-export function getFinalSegment(origin, waypoints, centerOf) {
+export function getSegments(origin, waypoints, centerOf) {
   let previous = { x: origin.x, y: origin.y, width: origin.width, height: origin.height };
-  let from = previous;
-  for ( const wp of waypoints ) {
-    from = previous;
-    previous = {
+  return waypoints.map(wp => {
+    const current = {
       x: wp.x ?? previous.x,
       y: wp.y ?? previous.y,
       width: wp.width ?? previous.width,
       height: wp.height ?? previous.height
     };
-  }
-  return {
-    from: centerOf(from),
-    to: centerOf(previous),
-    end: { x: Math.round(previous.x), y: Math.round(previous.y) }
-  };
+    const segment = {
+      from: centerOf(previous),
+      to: centerOf(current),
+      end: { x: Math.round(current.x), y: Math.round(current.y) }
+    };
+    previous = current;
+    return segment;
+  });
 }
 
 /**
- * Whether an accepted placement lies past the start of the final movement segment. The core region segmenter
- * moves the token's pivot along a straight line and gives every point of a segment that segment's size
- * (foundry.mjs, TokenDocument#segmentizeRegionMovementPath), so only points beyond the previous waypoint carry
- * the size requested by the final waypoint.
- * @param {ReturnType<typeof getFinalSegment>|null} segment
+ * Whether an accepted placement lies past the start of a movement segment. The core region segmenter moves the
+ * token's pivot along a straight line and gives every point of a segment that segment's size (foundry.mjs,
+ * TokenDocument#segmentizeRegionMovementPath), so only points beyond the previous waypoint carry the size
+ * requested by the segment's waypoint.
+ * @param {ReturnType<typeof getSegments>[number]|null} segment
  * @param {Footprint} placement
  * @param {CenterFn} centerOf
  */
-export function isWithinFinalSegment(segment, placement, centerOf) {
+export function isWithinSegment(segment, placement, centerOf) {
   if ( !segment ) return true;
   const { from, to, end } = segment;
   if ( (Math.round(placement.x) === end.x) && (Math.round(placement.y) === end.y) ) return true;
@@ -118,4 +136,20 @@ export function isWithinFinalSegment(segment, placement, centerOf) {
   const across = Math.abs(((p.x - from.x) * dy) - ((p.y - from.y) * dx)) / length;
   return (across <= POSITION_TOLERANCE_PX) && (along > POSITION_TOLERANCE_PX)
     && (along <= length + POSITION_TOLERANCE_PX);
+}
+
+/**
+ * The index of the waypoint whose segment the core stopped in, or -1 when it stopped before the first one.
+ * The core keeps the explicit waypoints it has not finished in `pending`: with `p` of them left out of `n`,
+ * the token is on segment `n - p` or exactly at the waypoint before it.
+ * @param {ReturnType<typeof getSegments>} segments
+ * @param {number|undefined} pendingCount  Pending explicit waypoints, or undefined when unknown
+ * @param {Footprint} placement             The accepted placement
+ * @param {CenterFn} centerOf
+ */
+export function selectReachedWaypoint(segments, pendingCount, placement, centerOf) {
+  const n = segments.length;
+  if ( pendingCount === 0 ) return n - 1;
+  const k = Math.min(Math.max(n - (pendingCount ?? 1), 0), n - 1);
+  return isWithinSegment(segments[k], placement, centerOf) ? k : k - 1;
 }

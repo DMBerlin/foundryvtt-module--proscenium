@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  getAnchorFootprint, getFinalSegment, isWithinFinalSegment, resolveWaypoints, sameFootprint, sameSize
+  getAnchorFootprint, getSegments, getSizeEdits, isWithinSegment, resolveWaypoints, sameFootprint, sameSize,
+  selectReachedWaypoint
 } from "../scripts/movement-geometry.mjs";
 
 const GRID = 100;
+const getFinalSegment = (origin, waypoints, center) => getSegments(origin, waypoints, center).at(-1);
 const centerOf = ({ x, y, width, height }) => ({ x: x + (width * GRID / 2), y: y + (height * GRID / 2) });
 
 test("getFinalSegment inherits omitted waypoint fields and keeps the pivot across a resize", () => {
@@ -17,20 +19,20 @@ test("getFinalSegment inherits omitted waypoint fields and keeps the pivot acros
   assert.deepEqual(getFinalSegment(origin, [{ x: 450, y: 650, width: 2, height: 2 }], centerOf).from, { x: 500, y: 500 });
 });
 
-test("isWithinFinalSegment accepts the endpoint and interior points, and rejects the start and other legs", () => {
+test("isWithinSegment accepts the endpoint and interior points, and rejects the start and other legs", () => {
   const segment = getFinalSegment({ x: 450, y: 450, width: 1, height: 1 }, [{ y: 650 }, { x: 400, y: 800, width: 2, height: 2 }], centerOf);
-  assert.equal(isWithinFinalSegment(segment, { x: 400, y: 800, width: 2, height: 2 }, centerOf), true);
-  assert.equal(isWithinFinalSegment(segment, { x: 400, y: 700, width: 2, height: 2 }, centerOf), true);
-  assert.equal(isWithinFinalSegment(segment, { x: 400, y: 600, width: 2, height: 2 }, centerOf), false);
-  assert.equal(isWithinFinalSegment(segment, { x: 450, y: 550, width: 1, height: 1 }, centerOf), false);
-  assert.equal(isWithinFinalSegment(segment, { x: 300, y: 700, width: 2, height: 2 }, centerOf), false);
-  assert.equal(isWithinFinalSegment(null, { x: 0, y: 0, width: 1, height: 1 }, centerOf), true);
+  assert.equal(isWithinSegment(segment, { x: 400, y: 800, width: 2, height: 2 }, centerOf), true);
+  assert.equal(isWithinSegment(segment, { x: 400, y: 700, width: 2, height: 2 }, centerOf), true);
+  assert.equal(isWithinSegment(segment, { x: 400, y: 600, width: 2, height: 2 }, centerOf), false);
+  assert.equal(isWithinSegment(segment, { x: 450, y: 550, width: 1, height: 1 }, centerOf), false);
+  assert.equal(isWithinSegment(segment, { x: 300, y: 700, width: 2, height: 2 }, centerOf), false);
+  assert.equal(isWithinSegment(null, { x: 0, y: 0, width: 1, height: 1 }, centerOf), true);
 });
 
-test("isWithinFinalSegment treats a resize in place as reached only at its endpoint", () => {
+test("isWithinSegment treats a resize in place as reached only at its endpoint", () => {
   const segment = getFinalSegment({ x: 450, y: 450, width: 1, height: 1 }, [{ x: 400, y: 400, width: 2, height: 2 }], centerOf);
   assert.equal(segment.from.x, segment.to.x);
-  assert.equal(isWithinFinalSegment(segment, { x: 400, y: 400, width: 2, height: 2 }, centerOf), true);
+  assert.equal(isWithinSegment(segment, { x: 400, y: 400, width: 2, height: 2 }, centerOf), true);
 });
 
 test("sameFootprint compares positions exactly after rounding and sizes within epsilon", () => {
@@ -46,4 +48,19 @@ test("resolveWaypoints inherits from the previous waypoint and getAnchorFootprin
   assert.deepEqual(b, { x: 600, y: 450, width: 2, height: 2, elevation: 5, level: null });
   assert.deepEqual(getAnchorFootprint({ width: 2, height: 2 }, b, a), { ...b, width: 1, height: 1 });
   assert.equal(getAnchorFootprint({ x: 550, width: 2, height: 2 }, b, a), b);
+});
+
+test("getSizeEdits reports only the axes a waypoint changes, and selectReachedWaypoint finds the segment the core stopped in", () => {
+  const origin = { x: 450, y: 450, width: 1, height: 1, elevation: 0, level: null };
+  const raw = [{ x: 450, y: 550, width: 2 }, { y: 650, width: 2, height: 1 }, { y: 750, height: 3 }];
+  const resolved = resolveWaypoints(origin, raw);
+  assert.deepEqual(getSizeEdits(raw, resolved, origin), [{ width: 2 }, null, { height: 3 }]);
+
+  const segments = getSegments(origin, resolved, centerOf);
+  const at = (y, width, height) => ({ x: 450, y, width, height });
+  assert.equal(selectReachedWaypoint(segments, 0, at(750, 2, 3), centerOf), 2);
+  assert.equal(selectReachedWaypoint(segments, 2, at(580, 2, 1), centerOf), 1);
+  assert.equal(selectReachedWaypoint(segments, 2, at(550, 2, 1), centerOf), 0);
+  assert.equal(selectReachedWaypoint(segments, 3, at(450, 1, 1), centerOf), -1);
+  assert.equal(selectReachedWaypoint(segments, undefined, at(750, 2, 3), centerOf), 2);
 });

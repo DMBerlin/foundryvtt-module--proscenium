@@ -9,7 +9,15 @@ import {
   resolveEffectiveScalingTarget,
   roundTo
 } from "./perspective.mjs";
-import { getAnchorFootprint, getFinalSegment, isWithinFinalSegment, resolveWaypoints, sameFootprint, sameSize } from "./movement-geometry.mjs";
+import {
+  getAnchorFootprint,
+  getSegments,
+  getSizeEdits,
+  resolveWaypoints,
+  sameFootprint,
+  sameSize,
+  selectReachedWaypoint
+} from "./movement-geometry.mjs";
 
 const DEPTH_ZONE_TYPE = `${MODULE_ID}.depthZone`;
 
@@ -26,12 +34,11 @@ const preparedChanges = new WeakSet();
  * Resize intents of movements the core split at a Region checkpoint or kept as planned, keyed by movement ID.
  * The core resubmits the remaining (already perspective-adjusted) waypoints with that ID as
  * `_movementArguments.movementId`, so the resize can still be committed once the final segment is reached.
- * @type {Map<string, {base: object, originalBase: object, target: object, finalSegment: object|null}>}
+ * @type {Map<string, {bases: object[], originalBase: object}>}
  */
 const pendingResizes = new Map();
 const MAX_PENDING_RESIZES = 100;
 
-/** Tolerance when comparing grid-unit dimensions accepted by the core against the requested ones. */
 const RESTORE_VETOED_KEY = "PROSCENIUM.Notifications.RestoreVetoed";
 const UNDO_VETOED_KEY = "PROSCENIUM.Notifications.UndoVetoed";
 
@@ -614,19 +621,18 @@ function prepareContinuation(tokenDoc, changed, options, ctx) {
   const stored = pendingResizes.get(movementId);
   pendingResizes.delete(movementId);
   const originalBase = stored?.originalBase ?? getBaseTokenMetrics(tokenDoc);
-  const base = stored?.base ?? originalBase;
+  const waypoints = options.movement[tokenDoc.id].waypoints;
+  const origin = getSourcePlacement(tokenDoc);
+  const resolved = resolveWaypoints(origin, waypoints);
+  // The core resubmits only the explicit waypoints it has not finished, which are the last ones of the plan
+  const bases = stored
+    ? [...Array(Math.max(waypoints.length - stored.bases.length, 0)).fill(originalBase), ...stored.bases]
+      .slice(-waypoints.length)
+    : null;
+  const base = bases?.at(-1) ?? originalBase;
   if ( stored || !tokenDoc.getFlag?.(MODULE_ID, "base") ) setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
 
-  const src = tokenDoc._source;
-  const last = options.movement[tokenDoc.id].waypoints.at(-1);
-  const transform = computeTokenTransformAt(ctx, base, {
-    x: last.x ?? src.x,
-    y: last.y ?? src.y,
-    width: last.width ?? src.width,
-    height: last.height ?? src.height,
-    elevation: last.elevation ?? src.elevation ?? 0,
-    level: last.level ?? src.level ?? null
-  });
+  const transform = computeTokenTransformAt(ctx, base, resolved.at(-1) ?? origin);
   setNestedProperty(changed, "texture.scaleX", transform.scaleX);
   setNestedProperty(changed, "texture.scaleY", transform.scaleY);
   if ( ctx.config.autoSort ) changed.sort = transform.sort;
@@ -636,8 +642,25 @@ function prepareContinuation(tokenDoc, changed, options, ctx) {
   return {
     kind: "perspective", ctx, options, base, originalBase,
     dimensionEdited: Boolean(stored),
-    target: stored?.target ?? null,
-    finalSegment: stored?.finalSegment ?? null
+    target: null,
+    plan: bases ? createResizePlan(ctx, origin, waypoints, bases) : null
+  };
+}
+
+/**
+ * What a movement that resizes along the way needs for its reconciliation: the base in effect from each
+ * waypoint on, the size the core applies there, and the segment leading to it.
+ * @param {ReturnType<typeof createTransformContext>} ctx
+ * @param {object} origin            The token's current placement
+ * @param {object[]} waypoints       The perspective-adjusted waypoints submitted to the core
+ * @param {object[]} bases           The base in effect at each waypoint
+ */
+function createResizePlan(ctx, origin, waypoints, bases) {
+  const resolved = resolveWaypoints(origin, waypoints);
+  return {
+    bases,
+    sizes: resolved.map(({ width, height }) => ({ width, height })),
+    segments: getSegments(origin, resolved, ctx.getCenterPoint)
   };
 }
 
@@ -693,14 +716,15 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
 
   const movementEntry = options.movement?.[tokenDoc.id];
   const hasWaypoints = Array.isArray(movementEntry?.waypoints) && movementEntry.waypoints.length > 0;
-  const lastWaypoint = hasWaypoints ? movementEntry.waypoints.at(-1) : null;
-  // Waypoints may omit fields, which the core inherits from the previous waypoint, not from the token
-  const resolvedWaypoints = hasWaypoints ? resolveWaypoints(getSourcePlacement(tokenDoc), movementEntry.waypoints) : [];
-  const lastResolved = resolvedWaypoints.at(-1) ?? null;
-  const anchorFootprints = resolvedWaypoints.map((resolved, i) => getAnchorFootprint(movementEntry.waypoints[i],
-    resolved, resolvedWaypoints[i - 1] ?? getSourcePlacement(tokenDoc)));
   const isPaste = Boolean(options.isPaste);
   const rejoining = wasExcluded;
+  const src = tokenDoc._source;
+  const origin = getSourcePlacement(tokenDoc);
+  // Waypoints may omit fields, which the core inherits from the previous waypoint, not from the token
+  const resolvedWaypoints = hasWaypoints ? resolveWaypoints(origin, movementEntry.waypoints) : [];
+  const anchorFootprints = resolvedWaypoints.map((resolved, i) => getAnchorFootprint(movementEntry.waypoints[i],
+    resolved, resolvedWaypoints[i - 1] ?? origin));
+  const sizeEdits = (hasWaypoints && !isPaste) ? getSizeEdits(movementEntry.waypoints, resolvedWaypoints, origin) : [];
 
   const positionChanged = rejoining
     || hasWaypoints
@@ -709,20 +733,16 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
     || ("elevation" in changed)
     || ("level" in changed);
 
-  const directDimEdited = !isPaste && (
-    (("width" in changed) && changed.width !== tokenDoc._source.width)
-    || (("height" in changed) && changed.height !== tokenDoc._source.height)
+  const directDimEdited = !hasWaypoints && !isPaste && (
+    (("width" in changed) && changed.width !== src.width)
+    || (("height" in changed) && changed.height !== src.height)
   );
-  const waypointDimEdited = Boolean(
-    !isPaste && lastResolved && (
-      (lastResolved.width !== tokenDoc._source.width) || (lastResolved.height !== tokenDoc._source.height)
-    )
-  );
+  const waypointDimEdited = sizeEdits.some(Boolean);
   const dimensionEdited = directDimEdited || waypointDimEdited;
   const textureScaleEdited = Boolean(
     !isPaste && changed.texture && (
-      (("scaleX" in changed.texture) && changed.texture.scaleX !== tokenDoc._source.texture?.scaleX)
-      || (("scaleY" in changed.texture) && changed.texture.scaleY !== tokenDoc._source.texture?.scaleY)
+      (("scaleX" in changed.texture) && changed.texture.scaleX !== src.texture?.scaleX)
+      || (("scaleY" in changed.texture) && changed.texture.scaleY !== src.texture?.scaleY)
     )
   );
   const sortEdited = ("sort" in changed) && !config.autoSort;
@@ -733,40 +753,51 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   }
 
   // Translate explicit GM/API size or texture-scale edits into updated unscaled base metrics
-  if ( dimensionEdited || textureScaleEdited ) {
+  const scaleAt = footprint => {
+    const { widthPx, heightPx } = ctx.getPixelSize(footprint.width, footprint.height);
+    const anchor = getAnchorPoint({ x: footprint.x, y: footprint.y, widthPx, heightPx }, config.anchorMode);
+    const { scale } = resolveScaleAtAnchor(scene, anchor, footprint.elevation, footprint.level, config);
+    return Math.max(SCALE_BOUNDS.MIN, scale);
+  };
+  const unscaleDimension = (edited, scale) => (scalingTarget === SCALING_MODES.DIMENSIONS
+    ? roundTo(clampNumber(Number(edited) / scale, SCALE_BOUNDS.MIN, 100), 4)
+    : Math.max(SCALE_BOUNDS.MIN, Number(edited)));
+
+  if ( directDimEdited || textureScaleEdited ) {
     // A direct edit keeps the old position, so its anchor is pinned with the pre-resize size
-    const refPlacement = anchorFootprints.at(-1) ?? {
-      x: changed.x ?? tokenDoc._source.x,
-      y: changed.y ?? tokenDoc._source.y,
-      width: tokenDoc._source.width,
-      height: tokenDoc._source.height,
-      elevation: changed.elevation ?? tokenDoc._source.elevation ?? 0,
-      level: changed.level ?? tokenDoc._source.level ?? null
-    };
-    const { widthPx, heightPx } = ctx.getPixelSize(refPlacement.width, refPlacement.height);
-    const anchor = getAnchorPoint({ x: refPlacement.x, y: refPlacement.y, widthPx, heightPx }, config.anchorMode);
-    const { scale } = resolveScaleAtAnchor(scene, anchor, refPlacement.elevation, refPlacement.level, config);
-    const safeScale = Math.max(SCALE_BOUNDS.MIN, scale);
-    const unscaleDimension = edited => (scalingTarget === SCALING_MODES.DIMENSIONS
-      ? roundTo(clampNumber(Number(edited) / safeScale, SCALE_BOUNDS.MIN, 100), 4)
-      : Math.max(SCALE_BOUNDS.MIN, Number(edited)));
+    const scale = scaleAt(anchorFootprints.at(-1) ?? {
+      x: changed.x ?? src.x,
+      y: changed.y ?? src.y,
+      width: src.width,
+      height: src.height,
+      elevation: changed.elevation ?? src.elevation ?? 0,
+      level: changed.level ?? src.level ?? null
+    });
     const unscaleTexture = raw => {
       const value = Number(raw);
       if ( scalingTarget !== SCALING_MODES.TEXTURE ) return value;
       const sign = value < 0 ? -1 : 1;
-      return roundTo(sign * clampNumber(Math.abs(value) / safeScale, SCALE_BOUNDS.MIN, 100), 4);
+      return roundTo(sign * clampNumber(Math.abs(value) / scale, SCALE_BOUNDS.MIN, 100), 4);
     };
-
     base = { ...base };
-    const editedW = waypointDimEdited ? lastResolved.width : ("width" in changed ? changed.width : undefined);
-    const editedH = waypointDimEdited ? lastResolved.height : ("height" in changed ? changed.height : undefined);
-
-    if ( editedW !== undefined ) base.width = unscaleDimension(editedW);
-    if ( editedH !== undefined ) base.height = unscaleDimension(editedH);
+    if ( directDimEdited && ("width" in changed) ) base.width = unscaleDimension(changed.width, scale);
+    if ( directDimEdited && ("height" in changed) ) base.height = unscaleDimension(changed.height, scale);
     if ( changed.texture && ("scaleX" in changed.texture) ) base.scaleX = unscaleTexture(changed.texture.scaleX);
     if ( changed.texture && ("scaleY" in changed.texture) ) base.scaleY = unscaleTexture(changed.texture.scaleY);
-    setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
-  } else if ( positionChanged && !tokenDoc.getFlag?.(MODULE_ID, "base") ) {
+  }
+
+  // A waypoint that resizes an axis rebases that axis from there on; the other axis keeps its base
+  const waypointBases = sizeEdits.map((edit, i) => {
+    if ( !edit ) return base;
+    const scale = scaleAt(anchorFootprints[i]);
+    base = { ...base };
+    if ( edit.width !== undefined ) base.width = unscaleDimension(edit.width, scale);
+    if ( edit.height !== undefined ) base.height = unscaleDimension(edit.height, scale);
+    return base;
+  });
+
+  if ( dimensionEdited || textureScaleEdited ) setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
+  else if ( positionChanged && !tokenDoc.getFlag?.(MODULE_ID, "base") ) {
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }
 
@@ -774,14 +805,10 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
 
   let finalTransform = null;
   let target = null;
-  let finalSegment = null;
+  let plan = null;
   if ( hasWaypoints ) {
-    const lastIndex = movementEntry.waypoints.length - 1;
     for ( const [i, wp] of movementEntry.waypoints.entries() ) {
-      // A resize belongs to the final waypoint only; earlier checkpoints keep the original base so a
-      // movement the core splits or truncates never commits the unaccepted size.
-      const wpBase = (waypointDimEdited && (i < lastIndex)) ? originalBase : base;
-      finalTransform = computeTokenTransformAt(ctx, wpBase, anchorFootprints[i]);
+      finalTransform = computeTokenTransformAt(ctx, waypointBases[i] ?? base, anchorFootprints[i]);
       if ( scalingTarget === SCALING_MODES.DIMENSIONS ) {
         wp.x = finalTransform.x;
         wp.y = finalTransform.y;
@@ -789,17 +816,16 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
         wp.height = finalTransform.height;
       }
     }
-    target = { width: lastWaypoint.width ?? lastResolved.width, height: lastWaypoint.height ?? lastResolved.height };
-    if ( waypointDimEdited ) finalSegment = getFinalSegment(getSourcePlacement(tokenDoc), movementEntry.waypoints, ctx.getCenterPoint);
+    if ( waypointDimEdited ) plan = createResizePlan(ctx, origin, movementEntry.waypoints, waypointBases);
   } else {
     // Use pre-resize _source dimensions when resizing so feet/center anchor remains pinned
     finalTransform = computeTokenTransformAt(ctx, base, {
-      x: changed.x ?? tokenDoc._source.x,
-      y: changed.y ?? tokenDoc._source.y,
-      width: directDimEdited ? tokenDoc._source.width : (changed.width ?? tokenDoc._source.width),
-      height: directDimEdited ? tokenDoc._source.height : (changed.height ?? tokenDoc._source.height),
-      elevation: changed.elevation ?? tokenDoc._source.elevation ?? 0,
-      level: changed.level ?? tokenDoc._source.level ?? null
+      x: changed.x ?? src.x,
+      y: changed.y ?? src.y,
+      width: directDimEdited ? src.width : (changed.width ?? src.width),
+      height: directDimEdited ? src.height : (changed.height ?? src.height),
+      elevation: changed.elevation ?? src.elevation ?? 0,
+      level: changed.level ?? src.level ?? null
     });
 
     // Only write movement fields when position or dimensions actually changed (prevents texture-only edits from triggering movement)
@@ -822,7 +848,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   }
 
   if ( !positionChanged && !dimensionEdited ) return null;
-  return { kind: "perspective", ctx, options, base, originalBase, dimensionEdited, target, finalSegment };
+  return { kind: "perspective", ctx, options, base, originalBase, dimensionEdited, target, plan };
 }
 
 /**
@@ -859,24 +885,29 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
   }
 
   let base = state.base;
-  const acceptedWidth = changed.width ?? src.width;
-  const acceptedHeight = changed.height ?? src.height;
+  const accepted = {
+    x: changed.x ?? src.x,
+    y: changed.y ?? src.y,
+    width: changed.width ?? src.width,
+    height: changed.height ?? src.height
+  };
   const move = state.options?._movement?.[tokenDoc.id];
-  // Explicit waypoints the core has not executed yet: more than the final one means it stopped earlier
+  // Explicit waypoints the core has not finished yet (the same ones it resubmits when it continues the movement)
   const pendingCount = move?.pending?.waypoints?.filter(w => !w.intermediate).length;
-  const reachedFinalSegment = (pendingCount === 0) || ((pendingCount ?? 1) === 1
-    && isWithinFinalSegment(state.finalSegment,
-      { x: changed.x ?? src.x, y: changed.y ?? src.y, width: acceptedWidth, height: acceptedHeight }, state.ctx.getCenterPoint));
-  const resizeAccepted = moved && Boolean(state.target) && reachedFinalSegment
-    && sameSize({ width: acceptedWidth, height: acceptedHeight }, state.target, src);
 
-  // A resize the core refused or did not reach must not leave a rescaled base behind
-  if ( state.dimensionEdited && !resizeAccepted ) {
-    if ( move?.id && pendingCount ) {
-      rememberPendingResize(move.id, {
-        base: state.base, originalBase: state.originalBase, target: state.target, finalSegment: state.finalSegment
-      });
+  if ( state.plan ) {
+    // Keep the base of the waypoint whose segment the core stopped in, and carry the rest over to a continuation
+    const { bases, sizes, segments } = state.plan;
+    const reached = moved ? selectReachedWaypoint(segments, pendingCount, accepted, state.ctx.getCenterPoint) : -1;
+    const reachedBase = ((reached >= 0) && sameSize(accepted, sizes[reached])) ? bases[reached] : state.originalBase;
+    base = { ...base, width: reachedBase.width, height: reachedBase.height };
+    setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
+    const remaining = pendingCount ? bases.slice(-pendingCount) : [];
+    if ( moved && move?.id && remaining.some(b => !sameSize(b, base)) ) {
+      rememberPendingResize(move.id, { bases: remaining, originalBase: base });
     }
+  } else if ( state.dimensionEdited && !(moved && state.target && sameSize(accepted, state.target, src)) ) {
+    // A resize the core refused must not leave a rescaled base behind
     base = { ...base, width: state.originalBase.width, height: state.originalBase.height };
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }
