@@ -51,6 +51,9 @@ Não edite as seções de versão à mão.
 - Uma reversão de movimento vetada pode ser repetida e ainda restaura a base; o histórico de bases não tem mais limite fixo.
 - Iniciar um redimensionamento planejado mantém espelhamento, escala de arte e ordem editados depois do planejamento.
 - Tokens copiados ou criados a partir do protótipo não herdam dados internos de movimento.
+- Um redimensionamento parado em um checkpoint de Região mantém a base certa, mesmo quando o próximo waypoint só muda tamanho ou elevação.
+- O início de um turno de combate limpa os dados internos de movimento do token junto com o histórico do core.
+- Espaço em Opções Avançadas da Configuração de Cena abre a seção em vez de pausar o jogo.
 
 ## v0.2.0 - 2026-11-28
 
