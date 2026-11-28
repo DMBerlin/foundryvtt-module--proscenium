@@ -36,6 +36,10 @@ Não edite as seções de versão à mão.
 - Waypoints parciais herdam campos do waypoint anterior como no core, e `TokenDocument#resize` mantém o centro calculado pelo core.
 - `revertRecordedMovement` reajusta a escala da arte para a posição restaurada, e um Desfazer vetado descarta também o histórico de movimento e a remoção do namespace de flags.
 - A calibração devolve o foco ao botão de origem depois que a ficha da cena é restaurada.
+- Redimensionamentos no meio de um caminho ou em um só eixo mantêm a base correta para o segmento que o core alcançou.
+- Recalcular a cena é atômico: um token cujo footprint é vetado mantém a perspectiva anterior e não é contado.
+- Reverter um movimento registrado através de um redimensionamento restaura também a base.
+- Pressionar Esc logo ao abrir a calibração não deixa mais a ficha da cena recolhida.
 
 ## v0.2.0 - 2026-11-28
 
