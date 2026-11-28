@@ -28,6 +28,7 @@ If your Foundry data folder is not the macOS default, run `make link FOUNDRY_DAT
 | --- | --- |
 | `scripts/proscenium.mjs` | Entry point: hook registration, document subclasses, public API. |
 | `scripts/perspective.mjs` | Pure math, unit-tested in Node. |
+| `scripts/movement-geometry.mjs` | Pure geometry that tells which part of a movement the core accepted, unit-tested in Node. |
 | `scripts/token-depth.mjs` | Token lifecycle: creation, two-phase update, previews, scene sync. |
 | `scripts/depth-guides.mjs` | Canvas calibration session (PIXI overlay and state). |
 | `scripts/calibration-hud.mjs` | Calibration HUD markup and events. |

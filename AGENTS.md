@@ -40,6 +40,7 @@ Guia operacional para manter coerência arquitetural, qualidade e segurança nas
 ├── scripts/
 │   ├── constants.mjs            # MODULE_ID, enums e defaults
 │   ├── perspective.mjs          # Matemática pura testável em Node (curva 1/d, zonas, âncoras)
+│   ├── movement-geometry.mjs    # Geometria pura de movimento (segmento final, footprint aceito)
 │   ├── token-depth.mjs          # Ciclo de vida de TokenDocument/Token, batch move, Z-sort
 │   ├── depth-zone-behavior.mjs  # RegionBehaviorType nativo (proscenium.depthZone)
 │   ├── depth-guides.mjs         # Sessão transacional de calibração no Canvas (PIXI)
