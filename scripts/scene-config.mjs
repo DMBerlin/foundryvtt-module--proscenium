@@ -61,6 +61,8 @@ export async function injectSceneConfigSection(app, element) {
   const fieldset = wrapper.firstElementChild;
   if ( !fieldset ) return;
 
+  // Re-check after async template render in case a concurrent render already injected it
+  if ( basicsTab.querySelector("fieldset.proscenium-scene-config") ) return;
   basicsTab.appendChild(fieldset);
 
   // Respect non-editable SceneConfig sheets

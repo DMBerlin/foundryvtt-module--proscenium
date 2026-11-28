@@ -22,7 +22,7 @@ function createMockScene({
     id: "scene-1",
     grid: { type: gridType, size, sizeX: size, sizeY: size },
     dimensions: { sceneY, sceneHeight, y: sceneY, height: sceneHeight },
-    activeLevel: { id: "level-ground" },
+    initialLevel: { id: "level-ground" },
     flags: {
       proscenium: {
         enabled: true,
@@ -226,3 +226,47 @@ test("applyPreviewPerspective ignores config previews and has zero drift on crea
   assert.equal(doc.y, 175);
   assert.equal(flags2.refreshSize, undefined);
 });
+
+test("prepareTokenPerspectiveUpdate scales every token in a shared-options batch move and preserves base on Cut & Paste", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const docA = createMockTokenDoc(scene, {
+    x: 450,
+    y: 150,
+    width: 0.5,
+    height: 0.5,
+    flags: { proscenium: { base: { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 } } }
+  });
+  docA.id = "tok-a";
+
+  const docB = createMockTokenDoc(scene, {
+    x: 250,
+    y: 150,
+    width: 0.5,
+    height: 0.5,
+    flags: { proscenium: { base: { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 } } }
+  });
+  docB.id = "tok-b";
+
+  // 1. Batch move sharing a single `options` object must rescale BOTH tokens
+  const sharedOptions = {
+    movement: {
+      "tok-a": { waypoints: [{ x: 475, y: 775, width: 0.5, height: 0.5 }] },
+      "tok-b": { waypoints: [{ x: 275, y: 775, width: 0.5, height: 0.5 }] }
+    }
+  };
+  const changesA = {};
+  const changesB = {};
+  prepareTokenPerspectiveUpdate(docA, changesA, sharedOptions);
+  prepareTokenPerspectiveUpdate(docB, changesB, sharedOptions);
+  assert.equal(sharedOptions.movement["tok-a"].waypoints[0].width, 1.5);
+  assert.equal(sharedOptions.movement["tok-b"].waypoints[0].width, 1.5);
+
+  // 2. Same-scene Cut & Paste (`isPaste: true`) carries old scaled width=0.5 to foreground y=800;
+  // base must stay 1x1 and token must rescale to 1.5x1.5!
+  const cutPasteChanges = { x: 475, y: 775, width: 0.5, height: 0.5, texture: { scaleX: 1, scaleY: 1 } };
+  prepareTokenPerspectiveUpdate(docA, cutPasteChanges, { isPaste: true });
+  assert.equal(cutPasteChanges.width, 1.5);
+  assert.equal(cutPasteChanges.height, 1.5);
+  assert.equal(cutPasteChanges.flags?.proscenium?.base, undefined);
+});
+

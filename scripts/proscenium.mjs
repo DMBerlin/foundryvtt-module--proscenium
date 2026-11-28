@@ -74,7 +74,7 @@ Hooks.once("i18nInit", () => {
   }
 });
 
-// Register Token placeable subclass during `setup` (before `Game#initializeCanvas()`).
+// Register Token placeable subclass & public API during `setup` (before `Game#initializeCanvas()`).
 Hooks.once("setup", () => {
   const BaseToken = CONFIG.Token.objectClass;
   if ( BaseToken && !BaseToken._prosceniumWrapped ) {
@@ -89,9 +89,7 @@ Hooks.once("setup", () => {
     }
     CONFIG.Token.objectClass = ProsceniumToken;
   }
-});
 
-Hooks.once("ready", () => {
   const mod = game.modules.get(MODULE_ID);
   if ( mod ) {
     mod.api = {

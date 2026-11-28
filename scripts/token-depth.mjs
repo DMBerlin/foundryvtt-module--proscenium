@@ -62,8 +62,9 @@ export function findActiveDepthZone(scene, point, elevation = 0, levelId = null)
   if ( !scene?.regions?.size ) return null;
   const activeCanvas = globalThis.canvas;
   const effectiveLevelId = levelId
-    ?? scene.activeLevel?.id
-    ?? (activeCanvas?.scene?.id === scene.id ? activeCanvas.level?.id : null);
+    ?? (activeCanvas?.scene?.id === scene.id ? activeCanvas.level?.id : null)
+    ?? scene.initialLevel?.id
+    ?? null;
 
   let best = null;
   let bestPriority = -Infinity;
@@ -204,17 +205,21 @@ export function handlePasteTokenData(data, { cut = false } = {}) {
  * @param {object} options
  */
 export function handlePreCreateToken(tokenDoc, data, options) {
+  const isPasted = Boolean(
+    options?.isPaste
+    || tokenDoc.getFlag?.(MODULE_ID, "_pasted")
+    || data?.flags?.[MODULE_ID]?._pasted
+  );
+  if ( isPasted && tokenDoc._source?.flags?.[MODULE_ID] ) {
+    delete tokenDoc._source.flags[MODULE_ID]._pasted;
+  }
+
   if ( options?.prosceniumSkip ) return;
   const scene = tokenDoc.parent;
   const config = getSceneConfig(scene);
   if ( !config.enabled ) return;
 
   const hadStoredBase = Boolean(tokenDoc.getFlag?.(MODULE_ID, "base") ?? data?.flags?.[MODULE_ID]?.base);
-  const isPasted = Boolean(
-    options?.isPaste
-    || tokenDoc.getFlag?.(MODULE_ID, "_pasted")
-    || data?.flags?.[MODULE_ID]?._pasted
-  );
   const base = getBaseTokenMetrics(tokenDoc);
   const grid = getSceneGridMetrics(scene);
   const scalingTarget = resolveEffectiveScalingTarget(config.scalingMode, grid.isGridless);
@@ -280,9 +285,6 @@ export function handlePreCreateToken(tokenDoc, data, options) {
   }
 
   if ( config.autoSort ) update.sort = transform.sort;
-  if ( isPasted && tokenDoc._source?.flags?.[MODULE_ID] ) {
-    delete tokenDoc._source.flags[MODULE_ID]._pasted;
-  }
   try {
     tokenDoc.updateSource(update);
   } catch(err) {
@@ -299,7 +301,8 @@ export function handlePreCreateToken(tokenDoc, data, options) {
  * @param {object} options
  */
 export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
-  if ( options?.prosceniumSkip || options?.prosceniumApplied ) return;
+  if ( options?.prosceniumSkip ) return;
+  if ( options?.prosceniumAppliedIds?.has(tokenDoc.id) ) return;
   const scene = tokenDoc.parent;
   const config = getSceneConfig(scene);
   if ( !config.enabled ) return;
@@ -312,6 +315,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   const movementEntry = options?.movement?.[tokenDoc.id];
   const hasWaypoints = Array.isArray(movementEntry?.waypoints) && movementEntry.waypoints.length > 0;
   const lastWaypoint = hasWaypoints ? movementEntry.waypoints.at(-1) : null;
+  const isPaste = Boolean(options?.isPaste);
 
   const positionChanged = hasWaypoints
     || ("x" in changed)
@@ -319,16 +323,22 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
     || ("elevation" in changed)
     || ("level" in changed);
 
-  const directDimEdited = ("width" in changed) || ("height" in changed);
+  const directDimEdited = !isPaste && (
+    (("width" in changed) && changed.width !== tokenDoc._source.width)
+    || (("height" in changed) && changed.height !== tokenDoc._source.height)
+  );
   const waypointDimEdited = Boolean(
-    lastWaypoint && (
+    !isPaste && lastWaypoint && (
       (lastWaypoint.width !== undefined && lastWaypoint.width !== tokenDoc._source.width)
       || (lastWaypoint.height !== undefined && lastWaypoint.height !== tokenDoc._source.height)
     )
   );
   const dimensionEdited = directDimEdited || waypointDimEdited;
   const textureScaleEdited = Boolean(
-    changed.texture && (("scaleX" in changed.texture) || ("scaleY" in changed.texture))
+    !isPaste && changed.texture && (
+      (("scaleX" in changed.texture) && changed.texture.scaleX !== tokenDoc._source.texture?.scaleX)
+      || (("scaleY" in changed.texture) && changed.texture.scaleY !== tokenDoc._source.texture?.scaleY)
+    )
   );
   const sortEdited = ("sort" in changed) && !config.autoSort;
 
@@ -472,7 +482,8 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   if ( positionChanged && scalingTarget === "texture" ) {
     options.animation = { ...(options.animation ?? {}), linkToMovement: true };
   }
-  options.prosceniumApplied = true;
+  options.prosceniumAppliedIds ??= new Set();
+  options.prosceniumAppliedIds.add(tokenDoc.id);
 }
 
 /**
