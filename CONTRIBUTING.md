@@ -53,15 +53,17 @@ Unit tests cover the math and the update pipeline with core-shaped inputs, but n
 | # | Action | Expected result |
 | --- | --- | --- |
 | 1 | Enable Proscenium on the scene and drag a token from the back to the front | The token grows smoothly while it moves; nameplate and bars follow. |
-| 2 | Drag with intermediate waypoints across a Region with a **Pause Game** or **Stop Movement** behavior, then resume | The token stops at the boundary at the right size and finishes at the right size; its saved base (`flags.proscenium.base`) does not change. |
+| 2 | Add a Region with an **Execute Script** behavior on the **Token Moves In** event (script: `console.log("checkpoint")`). As a player, drag a token from the back to the front across it | The movement pauses at the Region boundary and continues on its own; the size at the boundary and at the end both match their positions, and `flags.proscenium.base` is unchanged. Do not use **Pause Game** or **Stop Movement** here: they end the movement instead of continuing it. |
 | 3 | Resize a token in Token Configuration, then move it | Its size on screen stays as entered at that spot and scales from there. |
-| 4 | Press Ctrl+Z after steps 1 and 3 | The token returns exactly to its previous position, size, and texture scale. |
-| 5 | Turn on **Ignore Proscenium** in Token Configuration, then press Ctrl+Z | The token returns to its base size; after the undo it is scaled again and the option is off. |
-| 6 | Create a Depth Zone Region and move a token into it | The zone's scale applies; deleting the Region recalculates the tokens. |
-| 7 | Calibrate on the canvas, cancel, then calibrate again and save | Cancel leaves no change; save updates every token once. Focus starts in the HUD and Escape closes it. |
-| 8 | Disable Proscenium on the scene and click **Restore Base Token Sizes** | Every token gets its base size back and the button disappears. |
-| 9 | Cut a token and paste it into a scene without Proscenium | It arrives at its base size. |
-| 10 | Repeat 1 and 4 as a player with a GM connected | Same results; the player sees no errors. |
+| 4 | Run `canvas.tokens.controlled[0].document.resize({width: 2, height: 2})` | The token keeps its center and is exactly 2×2 on screen at that spot. |
+| 5 | Press Ctrl+Z after steps 1 and 3 | The token returns exactly to its previous position, size, and texture scale. |
+| 6 | Run `canvas.tokens.controlled[0].document.revertRecordedMovement()` after a move from the back to the front, in **Artwork only** mode | The token returns to the back and its artwork shrinks to match. |
+| 7 | Turn on **Ignore Proscenium** in Token Configuration, then press Ctrl+Z | The token returns to its base size; after the undo it is scaled again and the option is off. |
+| 8 | Create a Depth Zone Region and move a token into it | The zone's scale applies; deleting the Region recalculates the tokens. |
+| 9 | Using only the keyboard, open the calibration from Scene Configuration, change a field, press Escape, then open it again and apply | Focus starts in the HUD; Escape leaves no change; after either, the sheet comes back and focus returns to the calibrate button. Saving from the scene controls updates every token once. |
+| 10 | Disable Proscenium on the scene and click **Restore Base Token Sizes** | Every token gets its base size back and the button disappears. |
+| 11 | Cut a token and paste it into a scene without Proscenium | It arrives at its base size. |
+| 12 | Repeat 1 and 5 as a player with a GM connected | Same results; the player sees no errors. |
 
 Mention in the pull request which rows you ran and on which build.
 
