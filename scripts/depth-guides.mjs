@@ -107,6 +107,11 @@ class DepthCalibrationSession {
   #tokenPreviewSprites = new Map();
   /** @type {Map<string, PIXI.DisplayObject>} Original token meshes hidden by the preview, keyed by token id. */
   #hiddenTokenMeshes = new Map();
+  /** @type {[string, number][]} Token lifecycle hooks registered for the open session. */
+  #tokenHooks = [];
+
+  /** Token lifecycle hooks that can add, remove, or change a token preview while the HUD is idle. */
+  static #TOKEN_HOOKS = ["createToken", "updateToken", "deleteToken", "drawToken", "destroyToken"];
 
   get active() {
     return this.#active;
@@ -159,8 +164,26 @@ class DepthCalibrationSession {
     this.#buildCanvasOverlay();
     this.#buildHud();
     window.addEventListener("keydown", this.#onKeyDown, true);
+    this.#registerTokenHooks();
     this.#redrawAll();
     return true;
+  }
+
+  /**
+   * Keep token previews in sync with tokens created, changed, opted out, or deleted while calibrating.
+   */
+  #registerTokenHooks() {
+    this.#unregisterTokenHooks();
+    const onTokenChange = tokenOrDoc => {
+      const doc = tokenOrDoc?.document ?? tokenOrDoc;
+      if ( this.#active && (doc?.parent === this.#scene) ) this.#scheduleRedraw();
+    };
+    this.#tokenHooks = DepthCalibrationSession.#TOKEN_HOOKS.map(name => [name, Hooks.on(name, onTokenChange)]);
+  }
+
+  #unregisterTokenHooks() {
+    for ( const [name, id] of this.#tokenHooks ) Hooks.off(name, id);
+    this.#tokenHooks = [];
   }
 
   /**
@@ -195,6 +218,7 @@ class DepthCalibrationSession {
 
     this.#endDrag();
     window.removeEventListener("keydown", this.#onKeyDown, true);
+    this.#unregisterTokenHooks();
     if ( this.#redrawFrame !== null ) {
       cancelAnimationFrame(this.#redrawFrame);
       this.#redrawFrame = null;
