@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import {
   applyPreviewPerspective,
+  computeTokenTransformAt,
+  createTransformContext,
   findActiveDepthZone,
   getBaseTokenMetrics,
   handlePasteTokenData,
@@ -528,6 +530,83 @@ test("revertRecordedMovement keeps the recorded geometry and rescales the artwor
   for ( const k of ["x", "y", "width", "height"] ) delete blocked[k];
   reconcileTokenPerspectiveUpdate(resized, blocked, blockedState);
   assert.equal(blocked.flags.proscenium.base, undefined);
+});
+
+test("a planned resize keeps its base until the movement starts, then commits it", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const options = { movement: { [doc.id]: { waypoints: [{ x: 400, y: 400, width: 2, height: 2 }] } } };
+  const changed = {};
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  const planned = options.movement[doc.id].waypoints.map(w => ({ ...w }));
+  // Core: a planned move keeps every waypoint pending and strips the movement fields
+  for ( const k of ["x", "y", "width", "height"] ) delete changed[k];
+  options._movement = { [doc.id]: { id: "plan-1", pending: { waypoints: planned.map(w => ({ ...w })) } } };
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.equal(changed.flags.proscenium.base.width, 1);
+
+  // startMovement() resubmits the planned waypoints under the same movement ID
+  const started = {};
+  const startOptions = { movement: { [doc.id]: { waypoints: planned.map(w => ({ ...w })) } },
+    _movementArguments: { movementId: "plan-1", continuationId: "cont-1" } };
+  const startState = prepareTokenPerspectiveUpdate(doc, started, startOptions);
+  assert.deepEqual(startOptions.movement[doc.id].waypoints, planned);
+  startOptions._movement = { [doc.id]: { id: "plan-1", pending: { waypoints: [] } } };
+  Object.assign(started, { x: planned[0].x, y: planned[0].y, width: planned[0].width, height: planned[0].height });
+  reconcileTokenPerspectiveUpdate(doc, started, startState);
+  assert.equal(started.flags.proscenium.base.width, 2);
+});
+
+test("a wall that stops a resizing path keeps the base of the leg it stopped on", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const options = { movement: { [doc.id]: { waypoints: [
+    { x: 450, y: 450, width: 2, height: 2 }, { x: 450, y: 450, width: 3, height: 3 }, { x: 750, y: 450, width: 4, height: 4 }
+  ] } } };
+  const changed = {};
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  // Core: a wall halfway along the last leg, empties pending and marks the move constrained
+  Object.assign(changed, { x: 575, y: 425, width: 4, height: 4 });
+  options._movement = { [doc.id]: { id: "m", constrained: true, pending: { waypoints: [] } } };
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.equal(changed.flags.proscenium.base.width, 3.2);
+  // Stopped before reaching the last leg, the size of the leg it is on is kept
+  const early = {};
+  const earlyOptions = { movement: { [doc.id]: { waypoints: [
+    { x: 450, y: 450, width: 2, height: 2 }, { x: 650, y: 450, width: 3, height: 3 }, { x: 750, y: 450, width: 4, height: 4 }
+  ] } } };
+  const earlyState = prepareTokenPerspectiveUpdate(doc, early, earlyOptions);
+  const leg = earlyOptions.movement[doc.id].waypoints[1];
+  Object.assign(early, { x: 525, y: 425, width: leg.width, height: leg.height });
+  earlyOptions._movement = { [doc.id]: { id: "m2", constrained: true, pending: { waypoints: [] } } };
+  reconcileTokenPerspectiveUpdate(doc, early, earlyState);
+  assert.equal(early.flags.proscenium.base.width, earlyState.plan.bases[1].width);
+  assert.ok(early.flags.proscenium.base.width > 2);
+});
+
+test("a recorded rewind keeps the base when the recorded size is what that base gives there, even when clamped", () => {
+  const scene = createMockScene({ gridType: 0, proscenium: { minScale: 0.05 } });
+  const base = { width: 0.5, height: 0.5, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 425, y: 725, width: 0.5, height: 0.5, flags: { proscenium: { base } } });
+  const ctx = createTransformContext(doc);
+  const far = computeTokenTransformAt(ctx, base, { x: 475, y: 175, width: 0.5, height: 0.5 });
+  assert.equal(far.width, 0.05);
+  const changed = { x: far.x, y: far.y, width: far.width, height: far.height, action: "displace", _movementHistory: [] };
+  reconcileTokenPerspectiveUpdate(doc, changed, prepareTokenPerspectiveUpdate(doc, changed, { isUndo: true }));
+  assert.equal(changed.flags?.proscenium?.base, undefined);
+  assert.equal(changed.width, 0.05);
+});
+
+test("switching to Artwork only brings the base size back around the same anchor", () => {
+  const scene = createMockScene({ gridType: 1 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 425, y: 725, width: 1.5, height: 1.5, flags: { proscenium: { base } } });
+  const transform = computeTokenTransformAt(createTransformContext(doc), base,
+    { x: 425, y: 725, width: 1.5, height: 1.5 });
+  assert.deepEqual([transform.x, transform.y, transform.width, transform.height], [450, 750, 1, 1]);
+  assert.deepEqual(transform.anchor, { x: 500, y: 800 });
 });
 
 test("a movement resumed after a Region checkpoint is not rescaled and carries its pending resize", () => {

@@ -274,6 +274,16 @@ export function computeTokenPerspectiveTransform({
   } else {
     scaleX = roundTo(signX * absBaseScaleX * targetScale, 4);
     scaleY = roundTo(signY * absBaseScaleY * targetScale, 4);
+    // Coming back to the base size (for example after switching from Whole token mode) keeps the anchor in place
+    const { widthPx: baseWidthPx, heightPx: baseHeightPx } = typeof getPixelSize === "function"
+      ? getPixelSize(width, height)
+      : { widthPx: width * gridSize.sizeX, heightPx: height * gridSize.sizeY };
+    if ( Math.abs(baseWidthPx - currentRect.widthPx) > 0.5 || Math.abs(baseHeightPx - currentRect.heightPx) > 0.5 ) {
+      x = Math.round(anchor.x - (baseWidthPx / 2));
+      y = anchorMode === ANCHOR_MODES.FEET
+        ? Math.round(anchor.y - baseHeightPx)
+        : Math.round(anchor.y - (baseHeightPx / 2));
+    }
   }
 
   const sortBase = invertSort ? -anchor.y : anchor.y;

@@ -63,4 +63,8 @@ test("getSizeEdits reports only the axes a waypoint changes, and selectReachedWa
   assert.equal(selectReachedWaypoint(segments, 2, at(550, 2, 1), centerOf), 0);
   assert.equal(selectReachedWaypoint(segments, 3, at(450, 1, 1), centerOf), -1);
   assert.equal(selectReachedWaypoint(segments, undefined, at(750, 2, 3), centerOf), 2);
+  // A wall empties `pending`, so a constrained stop is located by its position alone
+  assert.equal(selectReachedWaypoint(segments, 0, at(580, 2, 1), centerOf, { constrained: true }), 1);
+  assert.equal(selectReachedWaypoint(segments, 0, at(550, 2, 1), centerOf, { constrained: true }), 0);
+  assert.equal(selectReachedWaypoint(segments, 0, at(450, 1, 1), centerOf, { constrained: true }), -1);
 });

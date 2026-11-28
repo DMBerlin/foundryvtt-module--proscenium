@@ -141,14 +141,20 @@ export function isWithinSegment(segment, placement, centerOf) {
 /**
  * The index of the waypoint whose segment the core stopped in, or -1 when it stopped before the first one.
  * The core keeps the explicit waypoints it has not finished in `pending`: with `p` of them left out of `n`,
- * the token is on segment `n - p` or exactly at the waypoint before it.
+ * the token is on segment `n - p` or exactly at the waypoint before it. A move constrained by a wall empties
+ * `pending` and stops anywhere along the path, so the segment is then found from the placement alone.
  * @param {ReturnType<typeof getSegments>} segments
  * @param {number|undefined} pendingCount  Pending explicit waypoints, or undefined when unknown
  * @param {Footprint} placement             The accepted placement
  * @param {CenterFn} centerOf
+ * @param {{constrained?: boolean}} [outcome]
  */
-export function selectReachedWaypoint(segments, pendingCount, placement, centerOf) {
+export function selectReachedWaypoint(segments, pendingCount, placement, centerOf, { constrained = false } = {}) {
   const n = segments.length;
+  if ( constrained ) {
+    for ( let k = n - 1; k >= 0; k-- ) if ( isWithinSegment(segments[k], placement, centerOf) ) return k;
+    return -1;
+  }
   if ( pendingCount === 0 ) return n - 1;
   const k = Math.min(Math.max(n - (pendingCount ?? 1), 0), n - 1);
   return isWithinSegment(segments[k], placement, centerOf) ? k : k - 1;

@@ -602,8 +602,9 @@ function prepareRecordedRewind(tokenDoc, changed) {
     level: changed.level ?? src.level ?? null
   };
   let base = getBaseTokenMetrics(tokenDoc);
-  // Rewinding past a resize brings back the recorded size, so the base follows it
-  if ( !sameSize(placement, src) ) {
+  // Rewinding past a resize brings back a recorded size the current base cannot produce there, so the base
+  // follows it. A footprint the current base explains (including one clamped at the minimum scale) keeps it.
+  if ( !sameSize(computeTokenTransformAt(ctx, base, placement), placement) ) {
     const scale = getScaleAtFootprint(ctx, placement);
     base = {
       ...base,
@@ -929,12 +930,15 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
   if ( state.plan ) {
     // Keep the base of the waypoint whose segment the core stopped in, and carry the rest over to a continuation
     const { bases, sizes, segments } = state.plan;
-    const reached = moved ? selectReachedWaypoint(segments, pendingCount, accepted, state.ctx.getCenterPoint) : -1;
+    const reached = moved
+      ? selectReachedWaypoint(segments, pendingCount, accepted, state.ctx.getCenterPoint, move)
+      : -1;
     const reachedBase = ((reached >= 0) && sameSize(accepted, sizes[reached])) ? bases[reached] : state.originalBase;
     base = { ...base, width: reachedBase.width, height: reachedBase.height };
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
     const remaining = pendingCount ? bases.slice(-pendingCount) : [];
-    if ( moved && move?.id && remaining.some(b => !sameSize(b, base)) ) {
+    // A planned move keeps every waypoint pending, and starting it later resubmits them as a continuation
+    if ( move?.id && remaining.some(b => !sameSize(b, base)) ) {
       rememberPendingResize(move.id, { bases: remaining, originalBase: base });
     }
   } else if ( state.dimensionEdited && !(moved && state.target && sameSize(accepted, state.target, src)) ) {
