@@ -48,7 +48,7 @@ If your Foundry data folder is not the macOS default, run `make link FOUNDRY_DAT
 
 ## Manual smoke test
 
-Unit tests cover the math and the update pipeline with core-shaped inputs, but not a running Foundry. Before a release, or after touching `scripts/token-depth.mjs` or `scripts/proscenium.mjs`, run this list in a **disposable world** on the verified Foundry build (see `module.json`). Use one gridless scene and one square-grid scene, and run it once with a system other than your usual one.
+Unit tests cover the math and the update pipeline with core-shaped inputs, but not a running Foundry. Before a release, or after touching `scripts/token-depth.mjs` or `scripts/proscenium.mjs`, run this list in a **disposable world** on the verified Foundry build (see `module.json`). Use one gridless scene and one square-grid scene, and run it once with a system other than your usual one. Keep the game unpaused, and for player rows give the player ownership of the token.
 
 | # | Action | Expected result |
 | --- | --- | --- |
@@ -57,11 +57,11 @@ Unit tests cover the math and the update pipeline with core-shaped inputs, but n
 | 3 | Resize a token in Token Configuration, then move it | Its size on screen stays as entered at that spot and scales from there. |
 | 4 | Run `canvas.tokens.controlled[0].document.resize({width: 2, height: 2})` | The token keeps its center and is exactly 2×2 on screen at that spot. |
 | 5 | Press Ctrl+Z after steps 1 and 3 | The token returns exactly to its previous position, size, and texture scale. |
-| 6 | In **Artwork only** mode, start an encounter with the token as a combatant (the core records movement only then), move it from the back to the front, and run `canvas.tokens.controlled[0].document.revertRecordedMovement()` | It returns `true`, the token returns to the back, and its artwork shrinks to match. |
+| 6 | In **Artwork only** mode, start an encounter with the token as a combatant (the core records movement only then). Move it from the back to the front, then run `canvas.tokens.controlled[0].document.move([{x: canvas.tokens.controlled[0].document.x, width: 2, height: 2}])`, then run `canvas.tokens.controlled[0].document.revertRecordedMovement()` twice | Each call returns `true`. The first brings the token back to 1×1 with `flags.proscenium.base.width` back to `1`; the second returns it to the back with its artwork shrunk to match. |
 | 7 | Turn on **Ignore Proscenium** in Token Configuration, then press Ctrl+Z | The token returns to its base size; after the undo it is scaled again and the option is off. |
 | 8 | Create a Depth Zone Region and move a token into it | The zone's scale applies; deleting the Region recalculates the tokens. |
 | 9 | Using only the keyboard, open the calibration from Scene Configuration, change a field, press Escape, then open it again and apply; finally open it and press Escape at once | Focus starts in the HUD; Escape leaves no change; after either, the sheet comes back and focus returns to the calibrate button. Saving from the scene controls updates every token once. |
-| 10 | Disable Proscenium on the scene and click **Restore Base Token Sizes** | Every token gets its base size back and the button disappears. |
+| 10 | Disable Proscenium on the scene and save. Re-enable it, run `Hooks.once("preMoveToken", () => false)` in the console, disable it again, and save | The first time, every token gets its base size back and no restore button is shown. The second time, one token keeps its scaled size, a warning names it, and **Restore Base Token Sizes** appears when you reopen Scene Configuration; clicking it restores the token and the button disappears. |
 | 11 | Cut a token and paste it into a scene without Proscenium | It arrives at its base size. |
 | 12 | Repeat 1 and 5 as a player with a GM connected | Same results; the player sees no errors. |
 
