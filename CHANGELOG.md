@@ -48,6 +48,9 @@ Não edite as seções de versão à mão.
 - Um redimensionamento planejado é mantido quando outro dono inicia o movimento, inclusive se planejado por campos diretos.
 - Reverter um movimento registrado só restaura a base quando aquele movimento a alterou.
 - Espaço e Enter acionam os botões do HUD de calibração em vez de pausar o jogo.
+- Uma reversão de movimento vetada pode ser repetida e ainda restaura a base; o histórico de bases não tem mais limite fixo.
+- Iniciar um redimensionamento planejado mantém espelhamento, escala de arte e ordem editados depois do planejamento.
+- Tokens copiados ou criados a partir do protótipo não herdam dados internos de movimento.
 
 ## v0.2.0 - 2026-11-28
 
