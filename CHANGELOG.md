@@ -32,6 +32,7 @@ Não edite as seções de versão à mão.
 - Redimensionamentos via waypoint só alteram o tamanho base quando o token realmente alcança o segmento final do movimento.
 - Desfazer (Ctrl+Z) após desativar o Proscenium em um token restaura o tamanho base e reativa o token corretamente.
 - Tokens recortados e colados em outra cena preservam o tamanho base; a calibração atualiza a prévia de tokens criados, movidos ou removidos.
+- Movimentos retomados após um checkpoint de Região ou executados a partir de um plano não são reescalados e concluem o redimensionamento pendente; Desfazer (Ctrl+Z) de movimentos restaura a perspectiva exata.
 
 ## v0.2.0 - 2026-11-28
 
