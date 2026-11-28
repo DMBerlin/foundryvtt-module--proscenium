@@ -24,6 +24,8 @@ const preparedChanges = new WeakSet();
 
 /** Tolerance when comparing grid-unit dimensions accepted by the core against the requested ones. */
 const DIMENSION_EPSILON = 1e-6;
+/** Pixel tolerance for matching accepted placements to requested ones (the core rounds x/y to integers). */
+const POSITION_TOLERANCE_PX = 2;
 
 /** Batch update options used for every Proscenium-originated scene sync. */
 const SCENE_SYNC_OPTIONS = Object.freeze({
@@ -307,6 +309,38 @@ function createForcedDeletion() {
 function requestDisplacement(options, tokenId, { x, y, width, height }) {
   options.movement ??= {};
   options.movement[tokenId] ??= { waypoints: [{ x, y, width, height, action: "displace" }] };
+}
+
+/**
+ * Pixel center of a grid-unit placement, which is the pivot the core segments movement along.
+ * @param {ReturnType<typeof createTransformContext>} ctx
+ * @param {{x: number, y: number, width: number, height: number}} placement
+ */
+function getPlacementCenter(ctx, { x, y, width, height }) {
+  const { widthPx, heightPx } = ctx.getPixelSize(width, height);
+  return { x: x + (widthPx / 2), y: y + (heightPx / 2) };
+}
+
+/**
+ * Whether an accepted placement lies past the start of the final movement segment. The core region segmenter
+ * moves the token's center along a straight line and gives every point of a segment that segment's size
+ * (foundry.mjs, TokenDocument#segmentizeRegionMovementPath), so only points beyond the previous waypoint carry
+ * the size requested by the final waypoint.
+ * @param {ReturnType<typeof createTransformContext>} ctx
+ * @param {{from: {x: number, y: number}, to: {x: number, y: number}}|null} segment  Centers in pixels
+ * @param {{x: number, y: number, width: number, height: number}} placement
+ */
+function isWithinFinalSegment(ctx, segment, placement) {
+  if ( !segment ) return true;
+  const { from, to } = segment;
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy);
+  if ( length < POSITION_TOLERANCE_PX ) return true;
+  const p = getPlacementCenter(ctx, placement);
+  const along = (((p.x - from.x) * dx) + ((p.y - from.y) * dy)) / length;
+  const across = Math.abs(((p.x - from.x) * dy) - ((p.y - from.y) * dx)) / length;
+  return (across <= POSITION_TOLERANCE_PX) && (along > POSITION_TOLERANCE_PX) && (along <= length + POSITION_TOLERANCE_PX);
 }
 
 /**
@@ -614,6 +648,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
 
   let finalTransform = null;
   let target = null;
+  let finalSegment = null;
   if ( hasWaypoints ) {
     const lastIndex = movementEntry.waypoints.length - 1;
     for ( const [i, wp] of movementEntry.waypoints.entries() ) {
@@ -637,6 +672,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
       }
     }
     target = { width: lastWaypoint.width, height: lastWaypoint.height };
+    if ( waypointDimEdited ) finalSegment = getFinalSegment(ctx, tokenDoc, movementEntry.waypoints);
   } else {
     // Use pre-resize _source dimensions when resizing so feet/center anchor remains pinned
     finalTransform = computeTokenTransformAt(ctx, base, {
@@ -668,7 +704,29 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   }
 
   if ( !positionChanged && !dimensionEdited ) return null;
-  return { kind: "perspective", ctx, base, originalBase, dimensionEdited, target };
+  return { kind: "perspective", ctx, base, originalBase, dimensionEdited, target, finalSegment };
+}
+
+/**
+ * Centers of the two ends of the last segment of a waypoint path, resolving omitted fields like the core does.
+ * @param {ReturnType<typeof createTransformContext>} ctx
+ * @param {TokenDocument} tokenDoc
+ * @param {object[]} waypoints
+ */
+function getFinalSegment(ctx, tokenDoc, waypoints) {
+  const src = tokenDoc._source;
+  let previous = { x: src.x, y: src.y, width: src.width, height: src.height };
+  let from = previous;
+  for ( const wp of waypoints ) {
+    from = previous;
+    previous = {
+      x: wp.x ?? previous.x,
+      y: wp.y ?? previous.y,
+      width: wp.width ?? previous.width,
+      height: wp.height ?? previous.height
+    };
+  }
+  return { from: getPlacementCenter(ctx, from), to: getPlacementCenter(ctx, previous) };
 }
 
 /**
@@ -700,7 +758,9 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
   const acceptedHeight = changed.height ?? src.height;
   const resizeAccepted = moved && Boolean(state.target)
     && (Math.abs(acceptedWidth - (state.target.width ?? src.width)) < DIMENSION_EPSILON)
-    && (Math.abs(acceptedHeight - (state.target.height ?? src.height)) < DIMENSION_EPSILON);
+    && (Math.abs(acceptedHeight - (state.target.height ?? src.height)) < DIMENSION_EPSILON)
+    && isWithinFinalSegment(state.ctx, state.finalSegment,
+      { x: changed.x ?? src.x, y: changed.y ?? src.y, width: acceptedWidth, height: acceptedHeight });
 
   // A resize the core refused or did not reach must not leave a rescaled base behind
   if ( state.dimensionEdited && !resizeAccepted ) {

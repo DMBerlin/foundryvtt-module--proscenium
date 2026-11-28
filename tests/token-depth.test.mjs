@@ -352,7 +352,8 @@ test("a checkpoint inside the resized final segment keeps the base matching the 
   const options = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 650, width: 2, height: 2 }] } } };
   const changed = {};
   const state = prepareTokenPerspectiveUpdate(doc, changed, options);
-  Object.assign(changed, { x: 450, y: 550, width: 2, height: 2 });
+  // Halfway along the center line (500, 500) -> (550, 750), carrying the final segment's 2x2 size
+  Object.assign(changed, { x: 425, y: 525, width: 2, height: 2 });
   reconcileTokenPerspectiveUpdate(doc, changed, state);
   assert.equal(changed.flags.proscenium.base.width, 2);
 
@@ -362,6 +363,22 @@ test("a checkpoint inside the resized final segment keeps the base matching the 
   Object.assign(stopped, { x: 450, y: 550, width: 1, height: 1 });
   reconcileTokenPerspectiveUpdate(doc2, stopped, state2);
   assert.equal(stopped.flags.proscenium.base.width, 1);
+});
+
+test("a stop at an earlier waypoint that happens to share the requested size does not commit the resize", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  // The first waypoint is at 1.5x, so the 1x1 base is 1.5 cells there; the final one asks for 1.5 cells at 1x
+  const options = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 850 }, { x: 450, y: 450, width: 1.5, height: 1.5 }] } } };
+  const changed = {};
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  const [first, last] = options.movement[doc.id].waypoints;
+  assert.equal(first.width, last.width);
+  Object.assign(changed, { x: first.x, y: first.y, width: first.width, height: first.height });
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.equal(changed.flags.proscenium.base.width, 1);
+  assert.equal(changed.texture.scaleX, 1);
 });
 
 test("repeated entries for the same token in one batch each get their own perspective state", () => {
