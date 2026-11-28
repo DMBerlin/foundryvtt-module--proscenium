@@ -2,80 +2,80 @@
   "PROSCENIUM": {
     "Title": "Proscenium",
     "Controls": {
-      "DepthGuides": "Proscenium: Depth Guides",
-      "ToggleDepthGuidesHint": "Show and drag the Horizon and Foreground perspective lines directly on the canvas"
+      "DepthGuides": "Proscenium: Calibrate Depth on Canvas",
+      "ToggleDepthGuidesHint": "Open interactive canvas calibration to position Far and Near depth planes"
     },
     "Canvas": {
-      "HorizonLabel": "Horizon",
-      "ForegroundLabel": "Foreground",
-      "ApplyHint": "Drag lines vertically to adjust depth perspective"
+      "FarLabel": "Far (Back)",
+      "NearLabel": "Near (Front)",
+      "MidLabel": "Midway",
+      "RefCaption": "1×1 art ref",
+      "CalibrationTitle": "Proscenium — Depth Calibration",
+      "CalibrationHint": "Drag Far & Near lines vertically on the canvas. Press Esc to cancel.",
+      "CoincidentWarning": "Far and Near planes overlap — tokens use the averaged scale.",
+      "ExactYToggle": "Exact Y positions",
+      "SaveUpdatesTokensHint": "Saving recalculates tokens on this scene.",
+      "ApplyToSheet": "Apply to Scene Settings",
+      "SaveDirect": "Save",
+      "Cancel": "Cancel"
     },
     "SceneConfig": {
       "TabLabel": "Proscenium",
       "SectionEnable": "Perspective Depth",
-      "SectionGeometry": "Horizon & Foreground Planes",
-      "SectionBehavior": "Scaling & Ordering",
       "Enabled": {
         "Label": "Enable Depth Perspective",
-        "Hint": "Automatically scale tokens based on their vertical depth on this scene."
+        "Hint": "Automatically scale tokens between the Far (back) and Near (front) planes of this scene."
       },
-      "HorizonY": {
-        "Label": "Horizon Position (Y)",
-        "Hint": "Normalized vertical position (0 = top of scene art, 1 = bottom) of the furthest point."
+      "ScaleRange": {
+        "Label": "Depth Scale",
+        "Far": "Far",
+        "Near": "Near",
+        "Hint": "Token scale multiplier at the Far plane (back) and Near plane (front)."
       },
-      "ForegroundY": {
-        "Label": "Foreground Position (Y)",
-        "Hint": "Normalized vertical position of the plane closest to the camera."
+      "Growth": {
+        "Label": "Perspective Growth",
+        "Hint": "0 = even (linear) growth. Higher values compress the background and grow tokens faster up close."
       },
-      "MinScale": {
-        "Label": "Horizon Scale",
-        "Hint": "Scale multiplier applied to tokens at or behind the horizon line."
-      },
-      "MaxScale": {
-        "Label": "Foreground Scale",
-        "Hint": "Scale multiplier applied to tokens at or in front of the foreground line."
-      },
-      "Curve": {
-        "Label": "Depth Curve",
-        "Hint": "Perspective simulates camera foreshortening (1/d); Linear interpolates evenly.",
-        "Perspective": "Perspective (1/d)",
-        "Linear": "Linear"
-      },
-      "DepthStrength": {
-        "Label": "Scene Depth Factor",
-        "Hint": "Controls how strongly distance compresses the background in Perspective mode (0 = linear, higher = deeper)."
+      "AdvancedSummary": "Advanced Options",
+      "PlanesY": {
+        "Label": "Plane Positions (Y)",
+        "Far": "Far Y",
+        "Near": "Near Y",
+        "Hint": "Normalized vertical positions relative to scene artwork (0 = top, 1 = bottom)."
       },
       "ScalingMode": {
         "Label": "Scaling Target",
-        "Hint": "Auto scales token width/height on gridless scenes and texture scale on gridded scenes.",
+        "Hint": "Auto scales whole token on gridless scenes and artwork only on gridded scenes.",
         "Auto": "Auto (Hybrid)",
-        "Dimensions": "Token Dimensions (width/height)",
-        "Texture": "Artwork Only (texture.scaleX/Y)"
+        "Dimensions": "Whole Token (width/height)",
+        "Texture": "Artwork Only (texture scale)"
       },
       "AnchorMode": {
         "Label": "Depth Anchor Point",
-        "Hint": "Which part of the token samples scene depth and stays pinned while scaling.",
+        "Hint": "Part of the token rectangle that samples scene depth and stays pinned while scaling.",
         "Center": "Token Center",
-        "Feet": "Bottom Edge (Feet)"
+        "Feet": "Bottom Edge"
       },
       "AutoSort": {
         "Label": "Auto Z-Order (Front/Back)",
-        "Hint": "Automatically set token sort order by depth so foreground tokens render in front of background tokens."
+        "Hint": "Automatically sort tokens by depth so foreground tokens render in front of background tokens."
       },
       "Clamp": {
         "Label": "Clamp Outside Planes",
-        "Hint": "Prevent tokens placed past the horizon or foreground lines from scaling beyond Min/Max Scale."
+        "Hint": "Prevent tokens placed past the Far or Near planes from scaling beyond those limits."
       },
       "Actions": {
-        "ApplyAll": "Recalculate All Tokens",
-        "ResetAll": "Reset Tokens to Base Size",
-        "ToggleGuides": "Toggle Canvas Guides"
+        "Calibrate": "Calibrate on Canvas…",
+        "ResetAll": "Restore Base Token Sizes",
+        "ResetAllHint": "Available only when Depth Perspective is disabled and saved."
       }
     },
     "Notifications": {
-      "AppliedCount": "Proscenium updated perspective for {count} token(s).",
       "ResetCount": "Proscenium restored base size for {count} token(s).",
-      "NoActiveCanvas": "View this scene on the canvas to use interactive depth guides."
+      "NoActiveCanvas": "View this scene on the canvas to calibrate depth planes.",
+      "EnableSceneFirst": "Enable Proscenium in Scene Configuration before calibrating from Scene Controls.",
+      "SavedCalibration": "Proscenium depth calibration saved.",
+      "SaveFailed": "Failed to save Proscenium depth calibration."
     },
     "DepthZone": {
       "TypeLabel": "Proscenium: Depth Zone",
@@ -122,6 +122,10 @@
           "label": "Zone Priority",
           "hint": "When multiple depth zones overlap, the highest priority wins."
         }
+      },
+      "CURVES": {
+        "Perspective": "Perspective (1/d)",
+        "Linear": "Linear"
       }
     }
   }

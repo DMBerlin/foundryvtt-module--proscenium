@@ -1,7 +1,7 @@
 import { MODULE_ID } from "./constants.mjs";
-import { depthGuides } from "./depth-guides.mjs";
+import { depthCalibration } from "./depth-guides.mjs";
 import { DepthZoneRegionBehaviorType, syncDepthZoneConfigFields } from "./depth-zone-behavior.mjs";
-import { clearSceneConfigDraft, injectSceneConfigSection, SCENE_DEPTH_TEMPLATE } from "./scene-config.mjs";
+import { handleCloseSceneConfig, injectSceneConfigSection, SCENE_DEPTH_TEMPLATE } from "./scene-config.mjs";
 import {
   applyPreviewPerspective,
   getSceneConfig,
@@ -43,6 +43,23 @@ function scheduleSceneSync(scene, action) {
   }, 60);
 
   sceneSyncTimers.set(scene.id, timer);
+}
+
+/**
+ * Launch direct canvas calibration from Scene Controls (only for already-enabled scenes).
+ */
+function openDirectCalibration() {
+  if ( !game.user?.isGM || !canvas?.ready || !canvas.scene ) return false;
+  if ( depthCalibration.active && !depthCalibration.ownerSheet ) {
+    depthCalibration.close({ restoreSheet: false });
+    return false;
+  }
+  const config = getSceneConfig(canvas.scene);
+  if ( !config.enabled ) {
+    ui.notifications.info(game.i18n.localize("PROSCENIUM.Notifications.EnableSceneFirst"));
+    return false;
+  }
+  return depthCalibration.open({ scene: canvas.scene, seedConfig: config });
 }
 
 Hooks.once("init", () => {
@@ -96,46 +113,56 @@ Hooks.once("setup", () => {
       getSceneConfig,
       recalculateSceneTokens,
       resetSceneTokens,
+      openCalibration: options => depthCalibration.open(options),
+      closeCalibration: () => depthCalibration.close({ restoreSheet: true }),
+      // Compatibility alias
       toggleGuides: force => {
-        const visible = depthGuides.toggle(force);
-        ui.controls?.render({ reset: true });
-        return visible;
+        if ( force === false ) {
+          depthCalibration.close({ restoreSheet: true });
+          return false;
+        }
+        return openDirectCalibration();
       }
     };
   }
 });
 
-// Add GM Scene Control tool under Tokens for dragging Horizon & Foreground guides
+// Add GM Scene Control button under Tokens to launch transactional depth calibration
 Hooks.on("getSceneControlButtons", controls => {
   if ( !game.user?.isGM ) return;
   const toolDef = {
-    name: "proscenium-guides",
+    name: "proscenium-calibrate",
     title: "PROSCENIUM.Controls.DepthGuides",
     icon: "fa-solid fa-ruler-vertical",
     order: 98,
-    toggle: true,
-    active: depthGuides.visible,
+    button: true,
     visible: game.user.isGM,
-    onChange: (_event, active) => {
-      depthGuides.toggle(active);
-    }
+    onChange: () => openDirectCalibration(),
+    onClick: () => openDirectCalibration()
   };
 
   if ( Array.isArray(controls) ) {
     const tokens = controls.find(c => c.name === "tokens");
     if ( tokens ) tokens.tools.push(toolDef);
   } else if ( controls?.tokens?.tools ) {
-    controls.tokens.tools["proscenium-guides"] = toolDef;
+    controls.tokens.tools["proscenium-calibrate"] = toolDef;
   }
 });
 
-// Inject Proscenium fieldset into SceneConfig Basics tab and clean up drafts on close
+// Dismiss direct calibration if the GM switches away from the Tokens control layer
+Hooks.on("renderSceneControls", controls => {
+  if ( depthCalibration.active && !depthCalibration.ownerSheet && controls?.control?.name !== "tokens" ) {
+    depthCalibration.close({ restoreSheet: false });
+  }
+});
+
+// Inject Proscenium fieldset into SceneConfig Basics tab and clean up on close
 Hooks.on("renderSceneConfig", (app, element) => {
   injectSceneConfigSection(app, element);
 });
 
 Hooks.on("closeSceneConfig", app => {
-  clearSceneConfigDraft(app);
+  handleCloseSceneConfig(app);
 });
 
 // Dynamically show/hide mode-specific fields in RegionBehaviorConfig
@@ -157,9 +184,6 @@ Hooks.on("preCreateToken", (tokenDoc, data, options) => {
 
 // Scene & Region reactivity (driven solely by activeGM with debounce/serialization)
 Hooks.on("updateScene", (scene, changed) => {
-  if ( scene.id === canvas.scene?.id && depthGuides.visible ) {
-    depthGuides.render();
-  }
   if ( !game.users?.activeGM?.isSelf ) return;
   const flagChanged = changed?.flags && (MODULE_ID in changed.flags);
   const gridChanged = "grid" in (changed ?? {});
@@ -190,7 +214,5 @@ Hooks.on("updateRegion", (region, changed) => {
 Hooks.on("deleteRegion", onRegionTopologyChanged);
 
 Hooks.on("canvasTearDown", () => {
-  const wasVisible = depthGuides.visible;
-  depthGuides.destroy();
-  if ( wasVisible ) ui.controls?.render({ reset: true });
+  depthCalibration.close({ restoreSheet: false });
 });

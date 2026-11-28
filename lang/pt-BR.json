@@ -2,80 +2,80 @@
   "PROSCENIUM": {
     "Title": "Proscenium",
     "Controls": {
-      "DepthGuides": "Proscenium: Guias de Profundidade",
-      "ToggleDepthGuidesHint": "Exibe e permite arrastar as linhas de Horizonte e Primeiro Plano direto no canvas"
+      "DepthGuides": "Proscenium: Calibrar Profundidade no Canvas",
+      "ToggleDepthGuidesHint": "Abre a calibração interativa no canvas para posicionar os planos de Fundo e Frente"
     },
     "Canvas": {
-      "HorizonLabel": "Horizonte",
-      "ForegroundLabel": "Primeiro Plano",
-      "ApplyHint": "Arraste as linhas verticalmente para ajustar a perspectiva"
+      "FarLabel": "Fundo (Longe)",
+      "NearLabel": "Frente (Perto)",
+      "MidLabel": "Meio",
+      "RefCaption": "Ref. arte 1×1",
+      "CalibrationTitle": "Proscenium — Calibração de Profundidade",
+      "CalibrationHint": "Arraste as linhas de Fundo e Frente no canvas. Pressione Esc para cancelar.",
+      "CoincidentWarning": "Os planos de Fundo e Frente estão sobrepostos — usando escala média.",
+      "ExactYToggle": "Posições Y exatas",
+      "SaveUpdatesTokensHint": "Salvar recalcula os tokens desta cena.",
+      "ApplyToSheet": "Aplicar na Configuração",
+      "SaveDirect": "Salvar",
+      "Cancel": "Cancelar"
     },
     "SceneConfig": {
       "TabLabel": "Proscenium",
       "SectionEnable": "Profundidade em Perspectiva",
-      "SectionGeometry": "Planos de Horizonte e Primeiro Plano",
-      "SectionBehavior": "Escala e Ordenação (Z)",
       "Enabled": {
         "Label": "Ativar Perspectiva de Profundidade",
-        "Hint": "Escala os tokens automaticamente conforme a profundidade vertical na cena."
+        "Hint": "Escala os tokens automaticamente entre os planos de Fundo (longe) e Frente (perto) da cena."
       },
-      "HorizonY": {
-        "Label": "Posição do Horizonte (Y)",
-        "Hint": "Posição vertical normalizada (0 = topo da arte da cena, 1 = base) do ponto mais distante."
+      "ScaleRange": {
+        "Label": "Escala de Profundidade",
+        "Far": "Fundo",
+        "Near": "Frente",
+        "Hint": "Multiplicador de escala no plano de Fundo (longe) e no plano da Frente (perto)."
       },
-      "ForegroundY": {
-        "Label": "Posição do Primeiro Plano (Y)",
-        "Hint": "Posição vertical normalizada do plano mais próximo da câmera."
+      "Growth": {
+        "Label": "Crescimento em Perspectiva",
+        "Hint": "0 = crescimento uniforme (linear). Valores maiores comprimem o fundo e ampliam mais rápido perto da câmera."
       },
-      "MinScale": {
-        "Label": "Escala no Horizonte",
-        "Hint": "Multiplicador de escala para tokens na linha do horizonte ou atrás dela."
-      },
-      "MaxScale": {
-        "Label": "Escala no Primeiro Plano",
-        "Hint": "Multiplicador de escala para tokens na linha de primeiro plano ou à frente dela."
-      },
-      "Curve": {
-        "Label": "Curva de Profundidade",
-        "Hint": "Perspectiva simula redução real por distância (1/d); Linear interpola de forma uniforme.",
-        "Perspective": "Perspectiva (1/d)",
-        "Linear": "Linear"
-      },
-      "DepthStrength": {
-        "Label": "Fator de Profundidade da Cena",
-        "Hint": "Controla quanto a distância comprime o fundo no modo Perspectiva (0 = linear, maior = mais profundo)."
+      "AdvancedSummary": "Opções Avançadas",
+      "PlanesY": {
+        "Label": "Posição dos Planos (Y)",
+        "Far": "Fundo Y",
+        "Near": "Frente Y",
+        "Hint": "Posições verticais normalizadas em relação à arte da cena (0 = topo, 1 = base)."
       },
       "ScalingMode": {
         "Label": "Alvo da Escala",
-        "Hint": "Auto escala width/height em cenas sem grid (Gridless) e texture.scaleX/Y em cenas com grid.",
+        "Hint": "Auto escala o token inteiro em cenas sem grid e somente a arte em cenas com grid.",
         "Auto": "Auto (Híbrido)",
-        "Dimensions": "Dimensões do Token (width/height)",
-        "Texture": "Somente Arte (texture.scaleX/Y)"
+        "Dimensions": "Token Inteiro (width/height)",
+        "Texture": "Somente Arte (escala da textura)"
       },
       "AnchorMode": {
         "Label": "Ponto de Âncora da Profundidade",
-        "Hint": "Qual ponto do token mede a profundidade e permanece fixo ao escalar.",
+        "Hint": "Parte do retângulo do token que mede a profundidade e permanece fixa ao escalar.",
         "Center": "Centro do Token",
-        "Feet": "Base (Pés)"
+        "Feet": "Borda Inferior"
       },
       "AutoSort": {
         "Label": "Ordenação Z Automática (Frente/Fundo)",
-        "Hint": "Define automaticamente a ordem de renderização para que tokens à frente cubram os de trás."
+        "Hint": "Ordena automaticamente os tokens por profundidade para que os da frente cubram os do fundo."
       },
       "Clamp": {
         "Label": "Limitar Fora dos Planos",
-        "Hint": "Impede que tokens além do horizonte ou primeiro plano ultrapassem as escalas mínima/máxima."
+        "Hint": "Impede que tokens além dos planos de Fundo ou Frente ultrapassem as escalas definidas."
       },
       "Actions": {
-        "ApplyAll": "Recalcular Todos os Tokens",
-        "ResetAll": "Restaurar Tamanho Base dos Tokens",
-        "ToggleGuides": "Alternar Guias no Canvas"
+        "Calibrate": "Calibrar no Canvas…",
+        "ResetAll": "Restaurar Tamanhos Base",
+        "ResetAllHint": "Disponível apenas quando a Perspectiva de Profundidade estiver desativada e salva."
       }
     },
     "Notifications": {
-      "AppliedCount": "Proscenium atualizou a perspectiva de {count} token(s).",
       "ResetCount": "Proscenium restaurou o tamanho base de {count} token(s).",
-      "NoActiveCanvas": "Visualize esta cena no canvas para usar as guias interativas de profundidade."
+      "NoActiveCanvas": "Visualize esta cena no canvas para calibrar os planos de profundidade.",
+      "EnableSceneFirst": "Ative o Proscenium na Configuração da Cena antes de calibrar pela barra lateral.",
+      "SavedCalibration": "Calibração de profundidade do Proscenium salva.",
+      "SaveFailed": "Falha ao salvar a calibração de profundidade do Proscenium."
     },
     "DepthZone": {
       "TypeLabel": "Proscenium: Zona de Profundidade",
@@ -122,6 +122,10 @@
           "label": "Prioridade da Zona",
           "hint": "Quando múltiplas zonas de profundidade se sobrepõem, vence a de maior prioridade."
         }
+      },
+      "CURVES": {
+        "Perspective": "Perspectiva (1/d)",
+        "Linear": "Linear"
       }
     }
   }

@@ -1,23 +1,57 @@
 import { ANCHOR_MODES, CURVE_TYPES, MODULE_ID, SCALING_MODES } from "./constants.mjs";
-import { depthGuides } from "./depth-guides.mjs";
+import { depthCalibration } from "./depth-guides.mjs";
 import { normalizeSceneConfig } from "./perspective.mjs";
-import { getSceneConfig, recalculateSceneTokens, resetSceneTokens } from "./token-depth.mjs";
+import { getSceneConfig, resetSceneTokens } from "./token-depth.mjs";
 
 export const SCENE_DEPTH_TEMPLATE = `modules/${MODULE_ID}/templates/scene-depth-tab.hbs`;
 const unsavedSceneFormState = new WeakMap();
 const boundSubmitForms = new WeakSet();
 
 /**
- * Extract current Proscenium fields from an open SceneConfig form.
- * @param {HTMLFormElement|null|undefined} form
- * @param {Scene} scene
+ * Extract current Proscenium fields from an open SceneConfig form merged over saved flags.
+ * @param {foundry.applications.sheets.SceneConfig} app
  */
-function readLiveProsceniumConfig(form, scene) {
-  if ( !form ) return getSceneConfig(scene);
+export function readLiveProsceniumConfig(app) {
+  const saved = getSceneConfig(app.document);
+  const cachedDraft = unsavedSceneFormState.get(app);
+  if ( !app.form ) return cachedDraft ? normalizeSceneConfig({ ...saved, ...cachedDraft }) : saved;
+
   const FormDataExt = foundry?.applications?.ux?.FormDataExtended;
-  if ( !FormDataExt ) return getSceneConfig(scene);
-  const expanded = foundry.utils.expandObject(new FormDataExt(form).object);
-  return normalizeSceneConfig(expanded?.flags?.[MODULE_ID] ?? scene.flags?.[MODULE_ID]);
+  if ( !FormDataExt ) return cachedDraft ? normalizeSceneConfig({ ...saved, ...cachedDraft }) : saved;
+  const expanded = foundry.utils.expandObject(new FormDataExt(app.form).object);
+  return normalizeSceneConfig({ ...saved, ...(cachedDraft ?? {}), ...(expanded?.flags?.[MODULE_ID] ?? {}) });
+}
+
+/**
+ * Apply calibrated fields back into an open SceneConfig form & rerender-safe draft cache.
+ * Dispatches bubbling input/change events so Foundry and the draft cache stay in sync.
+ * @param {foundry.applications.sheets.SceneConfig} app
+ * @param {Record<string, any>} changes
+ */
+export function applyCalibrationToSceneConfig(app, changes) {
+  if ( !app || !changes ) return;
+  const draft = unsavedSceneFormState.get(app) ?? {};
+  Object.assign(draft, changes);
+  unsavedSceneFormState.set(app, draft);
+
+  const fieldset = app.element?.querySelector("fieldset.proscenium-scene-config");
+  if ( !fieldset ) return;
+
+  for ( const [key, value] of Object.entries(changes) ) {
+    const input = fieldset.querySelector(`[name="flags.${MODULE_ID}.${key}"]`);
+    if ( !input ) continue;
+
+    if ( key === "depthStrength" && input.tagName === "RANGE-PICKER" ) {
+      const currentMax = Number(input.getAttribute("max") ?? 6);
+      if ( Number(value) > currentMax ) input.setAttribute("max", String(Math.ceil(Number(value))));
+    }
+
+    if ( input.type === "checkbox" ) input.checked = Boolean(value);
+    else input.value = String(value);
+
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
 }
 
 /**
@@ -37,14 +71,17 @@ export async function injectSceneConfigSection(app, element) {
   const savedConfig = getSceneConfig(app.document);
   const cachedDraft = unsavedSceneFormState.get(app);
   const config = cachedDraft ? normalizeSceneConfig({ ...savedConfig, ...cachedDraft }) : savedConfig;
+  const displayGrowth = config.curve === CURVE_TYPES.LINEAR ? 0 : config.depthStrength;
+  const growthMax = Math.max(6, Math.ceil(displayGrowth));
+  const hasStoredBaseTokens = Boolean(app.document.tokens?.some(t => t.getFlag?.(MODULE_ID, "base")));
+  const canResetTokens = !savedConfig.enabled && hasStoredBaseTokens;
 
   const html = await foundry.applications.handlebars.renderTemplate(SCENE_DEPTH_TEMPLATE, {
     rootId: app.id,
     config,
-    curveChoices: {
-      [CURVE_TYPES.PERSPECTIVE]: "PROSCENIUM.SceneConfig.Curve.Perspective",
-      [CURVE_TYPES.LINEAR]: "PROSCENIUM.SceneConfig.Curve.Linear"
-    },
+    displayGrowth,
+    growthMax,
+    canResetTokens,
     scalingChoices: {
       [SCALING_MODES.AUTO]: "PROSCENIUM.SceneConfig.ScalingMode.Auto",
       [SCALING_MODES.DIMENSIONS]: "PROSCENIUM.SceneConfig.ScalingMode.Dimensions",
@@ -82,6 +119,21 @@ export async function injectSceneConfigSection(app, element) {
     });
   }
 
+  // Keep hidden `curve` aligned whenever the GM actively adjusts Perspective Growth
+  const growthPicker = fieldset.querySelector(`[name="flags.${MODULE_ID}.depthStrength"]`);
+  const curveInput = fieldset.querySelector(`input[name="flags.${MODULE_ID}.curve"]`);
+  const syncCurveFromGrowth = () => {
+    if ( !growthPicker || !curveInput ) return;
+    const val = Number(growthPicker.value);
+    if ( !Number.isFinite(val) ) return;
+    curveInput.value = val <= 0 ? CURVE_TYPES.LINEAR : CURVE_TYPES.PERSPECTIVE;
+    const draft = unsavedSceneFormState.get(app) ?? {};
+    draft.curve = curveInput.value;
+    unsavedSceneFormState.set(app, draft);
+  };
+  growthPicker?.addEventListener("input", syncCurveFromGrowth);
+  growthPicker?.addEventListener("change", syncCurveFromGrowth);
+
   // Persist only actually edited Proscenium inputs across full SceneConfig re-renders
   const captureField = event => {
     const input = event.target;
@@ -105,35 +157,40 @@ export async function injectSceneConfigSection(app, element) {
   fieldset.addEventListener("change", captureField);
   if ( app.form && !boundSubmitForms.has(app.form) ) {
     boundSubmitForms.add(app.form);
-    app.form.addEventListener("submit", () => unsavedSceneFormState.delete(app));
+    app.form.addEventListener("submit", () => {
+      unsavedSceneFormState.delete(app);
+      depthCalibration.closeForSheet(app);
+    });
   }
 
-  // Bind action buttons
-  fieldset.querySelector('[data-proscenium-action="toggle-guides"]')?.addEventListener("click", () => {
+  // Launch Canvas Calibration Mode owned by this SceneConfig sheet
+  fieldset.querySelector('[data-proscenium-action="calibrate"]')?.addEventListener("click", () => {
     if ( !canvas?.ready || canvas.scene?.id !== app.document.id ) {
       ui.notifications.warn(game.i18n.localize("PROSCENIUM.Notifications.NoActiveCanvas"));
       return;
     }
-    depthGuides.toggle();
-    ui.controls?.render({ reset: true });
+    const seedConfig = readLiveProsceniumConfig(app);
+    depthCalibration.open({
+      scene: app.document,
+      seedConfig,
+      ownerSheet: app,
+      onApply: changedFields => applyCalibrationToSceneConfig(app, changedFields)
+    });
   });
 
-  fieldset.querySelector('[data-proscenium-action="apply-all"]')?.addEventListener("click", async () => {
-    const liveConfig = readLiveProsceniumConfig(app.form, app.document);
-    const count = await recalculateSceneTokens(app.document, { configOverride: liveConfig });
-    ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.AppliedCount", { count }));
-  });
-
+  // Recovery button (only rendered when saved perspective is off and tokens still have base flags)
   fieldset.querySelector('[data-proscenium-action="reset-all"]')?.addEventListener("click", async () => {
     const count = await resetSceneTokens(app.document);
     ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.ResetCount", { count }));
+    app.render();
   });
 }
 
 /**
- * Clear cached unsaved form state when a SceneConfig closes.
+ * Clean up cached unsaved form state and any active calibration owned by a closing SceneConfig.
  * @param {foundry.applications.sheets.SceneConfig} app
  */
-export function clearSceneConfigDraft(app) {
+export function handleCloseSceneConfig(app) {
   unsavedSceneFormState.delete(app);
+  depthCalibration.closeForSheet(app);
 }

@@ -1,14 +1,191 @@
-.proscenium-scene-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
+.proscenium-scene-config .proscenium-calibrate-row {
+  margin-bottom: 0.5rem;
 }
 
-.proscenium-scene-actions > button {
-  flex: 1 1 11rem;
+.proscenium-scene-config .proscenium-calibrate-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+}
+
+.proscenium-scene-config details.proscenium-advanced {
+  margin-top: 0.5rem;
+  border-top: 1px solid var(--color-border-light-tertiary, rgba(255, 255, 255, 0.12));
+  padding-top: 0.45rem;
+}
+
+.proscenium-scene-config details.proscenium-advanced > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--color-text-secondary, inherit);
+  user-select: none;
+  margin-bottom: 0.35rem;
+}
+
+.proscenium-scene-config .proscenium-reset-row {
+  margin-top: 0.5rem;
+}
+
+.proscenium-scene-config .proscenium-reset-row > button {
+  width: 100%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
+}
+
+/* Floating Canvas Calibration HUD */
+.proscenium-calibration-hud {
+  position: fixed;
+  top: 4.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 120;
+  width: min(26rem, calc(100vw - 2rem));
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  color: #f8fafc;
+  font-size: 0.85rem;
+  backdrop-filter: blur(6px);
+}
+
+.proscenium-calibration-hud__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.proscenium-calibration-hud__title {
+  font-weight: 700;
+  font-size: 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.proscenium-calibration-hud__hint {
+  margin: 0 0 0.55rem;
+  font-size: 0.76rem;
+  color: #cbd5e1;
+}
+
+.proscenium-calibration-hud__warning {
+  margin: 0 0 0.55rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+  font-size: 0.76rem;
+}
+
+.proscenium-calibration-hud__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.proscenium-calibration-hud__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.proscenium-calibration-hud__field label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+}
+
+.proscenium-calibration-hud__field--full {
+  grid-column: 1 / -1;
+}
+
+.proscenium-calibration-hud__range-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.proscenium-calibration-hud__range-row input[type="range"] {
+  flex: 1;
+}
+
+.proscenium-calibration-hud__range-val {
+  min-width: 2.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.proscenium-calibration-hud__stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.proscenium-calibration-hud__stepper input[type="number"] {
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 4px;
+  padding: 0.2rem 0.3rem;
+}
+
+.proscenium-calibration-hud__stepper button {
+  flex: 0 0 auto;
+  width: 1.65rem;
+  height: 1.65rem;
+  padding: 0;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.proscenium-calibration-hud__exact {
+  margin: 0.35rem 0 0.55rem;
+}
+
+.proscenium-calibration-hud__exact > summary {
+  cursor: pointer;
+  font-size: 0.76rem;
+  color: #94a3b8;
+  user-select: none;
+  margin-bottom: 0.35rem;
+}
+
+.proscenium-calibration-hud__actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 0.5rem;
+}
+
+.proscenium-calibration-hud__actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+}
+
+.proscenium-calibration-hud__note {
+  margin: 0.35rem 0 0;
+  font-size: 0.72rem;
+  color: #94a3b8;
+  text-align: right;
 }

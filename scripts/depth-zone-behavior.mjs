@@ -59,8 +59,8 @@ export class DepthZoneRegionBehaviorType extends RegionBehaviorType {
         required: true,
         initial: CURVE_TYPES.PERSPECTIVE,
         choices: {
-          [CURVE_TYPES.PERSPECTIVE]: "PROSCENIUM.SceneConfig.Curve.Perspective",
-          [CURVE_TYPES.LINEAR]: "PROSCENIUM.SceneConfig.Curve.Linear"
+          [CURVE_TYPES.PERSPECTIVE]: "PROSCENIUM.DepthZone.CURVES.Perspective",
+          [CURVE_TYPES.LINEAR]: "PROSCENIUM.DepthZone.CURVES.Linear"
         }
       }),
       depthStrength: new fields.NumberField({
