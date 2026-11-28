@@ -13,6 +13,7 @@
       "ProbeLabel": "Token Teste",
       "ProbeZoneTag": "Zona",
       "ExtraTokenLabel": "Token Extra",
+      "ExtraTokenShapeAria": "Formato do Token Extra",
       "ExtraTokenAdd": "Adicionar Token Extra",
       "ExtraTokenRemove": "Remover Token Extra",
       "ExtraShapes": {

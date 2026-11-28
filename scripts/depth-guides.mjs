@@ -36,12 +36,12 @@ function createCanvasText(text, style) {
  * @param {number} scale
  * @param {"dimensions"|"texture"} scalingTarget
  */
-function computeReferencePixelSize(scene, scale, scalingTarget) {
+function computeReferencePixelSize(scene, scale, scalingTarget, baseW = 1, baseH = 1) {
   const grid = scene?.grid;
   const sizeX = Math.max(20, Number(grid?.sizeX ?? grid?.size ?? 100));
   const sizeY = Math.max(20, Number(grid?.sizeY ?? grid?.size ?? 100));
-  let w = scale;
-  let h = scale;
+  let w = baseW * scale;
+  let h = baseH * scale;
   if ( scalingTarget === "dimensions" && grid?.isHexagonal ) {
     if ( grid.columns ) w = (0.75 * Math.floor(w)) + (0.5 * (w % 1)) + 0.25;
     else h = (0.75 * Math.floor(h)) + (0.5 * (h % 1)) + 0.25;
@@ -277,6 +277,8 @@ class DepthCalibrationSession {
   #onKeyDown = event => {
     if ( !this.#active ) return;
     if ( event.key === "Escape" ) {
+      // Allow a focused native <select> dropdown in the HUD to close itself on Escape
+      if ( document.activeElement?.tagName === "SELECT" && this.#hud?.contains(document.activeElement) ) return;
       event.preventDefault();
       event.stopPropagation();
       this.close({ restoreSheet: true });
@@ -443,6 +445,7 @@ class DepthCalibrationSession {
 
   #onPointerEnd = event => {
     if ( !this.#dragging ) return;
+    if ( event?.type === "pointerup" && event.button !== 0 ) return;
     if ( event?.pointerId !== undefined && this.#dragging.pointerId !== undefined
       && event.pointerId !== this.#dragging.pointerId ) return;
     this.#endDrag();
@@ -470,8 +473,8 @@ class DepthCalibrationSession {
       canvas.stage.on("pointermove", this.#onPointerMove);
       canvas.stage.on("pointerup", this.#onPointerEnd);
       canvas.stage.on("pointerupoutside", this.#onPointerEnd);
-      canvas.stage.on("pointercancel", this.#onPointerEnd);
     }
+    window.addEventListener("pointercancel", this.#onPointerEnd);
     window.addEventListener("blur", this.#onPointerEnd);
   }
 
@@ -480,8 +483,8 @@ class DepthCalibrationSession {
       canvas.stage.off("pointermove", this.#onPointerMove);
       canvas.stage.off("pointerup", this.#onPointerEnd);
       canvas.stage.off("pointerupoutside", this.#onPointerEnd);
-      canvas.stage.off("pointercancel", this.#onPointerEnd);
     }
+    window.removeEventListener("pointercancel", this.#onPointerEnd);
     window.removeEventListener("blur", this.#onPointerEnd);
   }
 
@@ -537,11 +540,11 @@ class DepthCalibrationSession {
       </div>
 
       <div class="proscenium-calibration-hud__extra">
-        <button type="button" data-action="toggle-extra">
+        <button type="button" data-action="toggle-extra" aria-expanded="false" aria-controls="proscenium-hud-extra-shape">
           <i class="fa-solid fa-user-plus" data-extra-icon inert></i>
           <span data-extra-btn-label>${loc("PROSCENIUM.Canvas.ExtraTokenAdd")}</span>
         </button>
-        <select data-extra-shape aria-label="${loc("PROSCENIUM.Canvas.ExtraTokenLabel")}" hidden>
+        <select id="proscenium-hud-extra-shape" data-extra-shape aria-label="${loc("PROSCENIUM.Canvas.ExtraTokenShapeAria")}" hidden>
           <option value="${EXTRA_SHAPES.CIRCLE}">${loc("PROSCENIUM.Canvas.ExtraShapes.Circle")}</option>
           <option value="${EXTRA_SHAPES.SQUARE}">${loc("PROSCENIUM.Canvas.ExtraShapes.Square")}</option>
           <option value="${EXTRA_SHAPES.RECTANGLE}" selected>${loc("PROSCENIUM.Canvas.ExtraShapes.Rectangle")}</option>
@@ -658,9 +661,11 @@ class DepthCalibrationSession {
     const warning = this.#hud.querySelector("[data-warning]");
     if ( warning ) warning.hidden = !planesAveraged;
 
+    const extraBtn = this.#hud.querySelector('button[data-action="toggle-extra"]');
     const extraLabel = this.#hud.querySelector("[data-extra-btn-label]");
     const extraIcon = this.#hud.querySelector("[data-extra-icon]");
     const extraSelect = this.#hud.querySelector("select[data-extra-shape]");
+    if ( extraBtn ) extraBtn.setAttribute("aria-expanded", String(this.#extraEnabled));
     if ( extraLabel ) {
       extraLabel.textContent = game.i18n.localize(
         this.#extraEnabled ? "PROSCENIUM.Canvas.ExtraTokenRemove" : "PROSCENIUM.Canvas.ExtraTokenAdd"
@@ -793,8 +798,8 @@ class DepthCalibrationSession {
           canvas.level?.id ?? null,
           this.#draft
         );
-        const extraSize = computeReferencePixelSize(this.#scene, extraResolved.scale, scalingTarget);
-        const extraH = this.#extraShape === EXTRA_SHAPES.RECTANGLE ? extraSize.heightPx * 2 : extraSize.heightPx;
+        const baseH = this.#extraShape === EXTRA_SHAPES.RECTANGLE ? 2 : 1;
+        const extraSize = computeReferencePixelSize(this.#scene, extraResolved.scale, scalingTarget, 1, baseH);
         const extraTitle = game.i18n.localize("PROSCENIUM.Canvas.ExtraTokenLabel");
         const extraZoneTag = extraResolved.zone ? ` [${game.i18n.localize("PROSCENIUM.Canvas.ProbeZoneTag")}]` : "";
         this.#updateStandInToken(
@@ -802,7 +807,7 @@ class DepthCalibrationSession {
           extraPxX,
           extraPxY,
           extraSize.widthPx,
-          extraH,
+          extraSize.heightPx,
           `${extraTitle} — ${extraResolved.scale.toFixed(2)}×${extraZoneTag}`,
           uiScale,
           zoom,
@@ -843,7 +848,9 @@ class DepthCalibrationSession {
     g.beginFill(color, 0.18);
     g.lineStyle(2 * uiScale, color, 0.9);
     if ( shape === EXTRA_SHAPES.CIRCLE ) {
-      g.drawCircle(0, centerY, Math.min(w, h) / 2);
+      const radius = Math.min(w, h) / 2;
+      const circleCenterY = isFeet ? -radius : centerY;
+      g.drawCircle(0, circleCenterY, radius);
     } else if ( shape === EXTRA_SHAPES.SQUARE ) {
       g.drawRect(-halfW, topY, w, h);
     } else {

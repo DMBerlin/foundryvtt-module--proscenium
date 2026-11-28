@@ -41,7 +41,6 @@ bundle: check ## Build clean dist/proscenium and dist/proscenium.zip for manual/
 	@rm -rf "$(BUNDLE_DIR)" "$(BUNDLE_ZIP)"
 	@mkdir -p "$(BUNDLE_DIR)"
 	@cp -R module.json LICENSE README.md CHANGELOG.md lang scripts styles templates "$(BUNDLE_DIR)/"
-	@cp module.json "$(DIST_DIR)/module.json"
 	@cd "$(DIST_DIR)" && zip -rq "$(FOUNDRY_MODULE).zip" "$(FOUNDRY_MODULE)"
 	@echo "Bundle ready: $(BUNDLE_DIR) and $(BUNDLE_ZIP)"
 
