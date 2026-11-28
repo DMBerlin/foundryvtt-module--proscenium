@@ -352,8 +352,7 @@ class DepthCalibrationSession {
   #onKeyDown = event => {
     if ( !this.#active ) return;
     if ( event.key === "Escape" ) {
-      // Allow a focused native <select> dropdown in the HUD to close itself on Escape
-      if ( document.activeElement?.tagName === "SELECT" && this.#hud?.contains(document.activeElement) ) return;
+      // An open native <select> popup consumes Escape itself, so any Escape that reaches here cancels the session
       event.preventDefault();
       event.stopPropagation();
       this.close({ restoreSheet: true });
