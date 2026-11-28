@@ -32,12 +32,18 @@ function scheduleSceneSync(scene, action) {
     sceneSyncTimers.delete(scene.id);
     const prev = sceneSyncQueues.get(scene.id) ?? Promise.resolve();
     const next = prev
-      .catch(() => {})
       .then(() => {
         const liveScene = game.scenes?.get(scene.id);
         if ( !liveScene ) return;
         if ( action === "reset" ) return resetSceneTokens(liveScene);
         if ( getSceneConfig(liveScene).enabled ) return recalculateSceneTokens(liveScene);
+      })
+      .catch(err => {
+        console.error(`${MODULE_ID} | Failed to ${action} token perspective on Scene [${scene.id}]:`, err);
+        ui.notifications?.error(game.i18n.localize("PROSCENIUM.Notifications.SyncFailed"));
+      })
+      .finally(() => {
+        if ( sceneSyncQueues.get(scene.id) === next ) sceneSyncQueues.delete(scene.id);
       });
     sceneSyncQueues.set(scene.id, next);
   }, 60);
@@ -157,7 +163,9 @@ Hooks.on("renderSceneControls", controls => {
 
 // Inject Proscenium fieldset into SceneConfig Basics tab and clean up on close
 Hooks.on("renderSceneConfig", (app, element) => {
-  injectSceneConfigSection(app, element);
+  injectSceneConfigSection(app, element).catch(err => {
+    console.error(`${MODULE_ID} | Failed to inject Scene configuration:`, err);
+  });
 });
 
 Hooks.on("closeSceneConfig", app => {
@@ -207,6 +215,10 @@ const onRegionTopologyChanged = doc => {
   scheduleSceneSync(scene, "recalculate");
 };
 
+// A Region created with embedded behaviors (paste, duplicate, compendium import) only fires `createRegion`
+Hooks.on("createRegion", region => {
+  if ( region.behaviors?.some(b => b.type === DEPTH_ZONE_KEY) ) onRegionTopologyChanged(region);
+});
 Hooks.on("createRegionBehavior", onRegionTopologyChanged);
 Hooks.on("updateRegionBehavior", onRegionTopologyChanged);
 Hooks.on("deleteRegionBehavior", onRegionTopologyChanged);

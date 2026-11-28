@@ -87,7 +87,8 @@
       "NoActiveCanvas": "Visualize esta cena no canvas para calibrar os planos de profundidade.",
       "EnableSceneFirst": "Ative o Proscenium na Configuração da Cena antes de calibrar pela barra lateral.",
       "SavedCalibration": "Calibração de profundidade do Proscenium salva.",
-      "SaveFailed": "Falha ao salvar a calibração de profundidade do Proscenium."
+      "SaveFailed": "Falha ao salvar a calibração de profundidade do Proscenium.",
+      "SyncFailed": "O Proscenium não conseguiu atualizar a perspectiva dos tokens nesta cena. Veja o console (F12) para detalhes."
     },
     "DepthZone": {
       "TypeLabel": "Proscenium: Zona de Profundidade",

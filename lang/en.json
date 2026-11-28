@@ -87,7 +87,8 @@
       "NoActiveCanvas": "View this scene on the canvas to calibrate depth planes.",
       "EnableSceneFirst": "Enable Proscenium in Scene Configuration before calibrating from Scene Controls.",
       "SavedCalibration": "Proscenium depth calibration saved.",
-      "SaveFailed": "Failed to save Proscenium depth calibration."
+      "SaveFailed": "Failed to save Proscenium depth calibration.",
+      "SyncFailed": "Proscenium could not update token perspective on this scene. See the console (F12) for details."
     },
     "DepthZone": {
       "TypeLabel": "Proscenium: Depth Zone",

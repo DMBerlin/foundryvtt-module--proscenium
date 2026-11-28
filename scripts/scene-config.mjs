@@ -99,7 +99,8 @@ export async function injectSceneConfigSection(app, element) {
   const fieldset = wrapper.firstElementChild;
   if ( !fieldset ) return;
 
-  // Re-check after async template render in case a concurrent render already injected it
+  // Re-check after the async template render: the sheet may have closed, re-rendered, or already been injected
+  if ( !basicsTab.isConnected || (app.element && !app.element.contains(basicsTab)) ) return;
   if ( basicsTab.querySelector("fieldset.proscenium-scene-config") ) return;
   basicsTab.appendChild(fieldset);
 
