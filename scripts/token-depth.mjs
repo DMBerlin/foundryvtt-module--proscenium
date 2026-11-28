@@ -32,13 +32,17 @@ const FALLBACK_MOVEMENT_FIELDS = Object.freeze(["x", "y", "elevation", "width", 
  */
 const preparedChanges = new WeakSet();
 /**
- * Resize intents of movements the core split at a Region checkpoint or kept as planned, keyed by movement ID.
- * The core resubmits the remaining (already perspective-adjusted) waypoints with that ID as
- * `_movementArguments.movementId`, so the resize can still be committed once the final segment is reached.
- * @type {Map<string, {bases: object[], originalBase: object}>}
+ * Token flag holding the resize intent of a movement the core split at a Region checkpoint or kept as planned:
+ * `{movementId, bases, originalBase}`. The core resubmits the remaining (already perspective-adjusted) waypoints with
+ * that ID as `_movementArguments.movementId`, possibly from another owner's client, so the intent lives on the token.
  */
-const pendingResizes = new Map();
-const MAX_PENDING_RESIZES = 100;
+const PENDING_RESIZE_FLAG = "pendingResize";
+/**
+ * Token flag listing `{movementId, width, height}`: the base size in effect before a recorded movement changed it,
+ * so rewinding that movement with `TokenDocument#revertRecordedMovement` brings the base back with it.
+ */
+const BASE_HISTORY_FLAG = "baseHistory";
+const MAX_BASE_HISTORY = 20;
 
 const RESTORE_VETOED_KEY = "PROSCENIUM.Notifications.RestoreVetoed";
 const UNDO_VETOED_KEY = "PROSCENIUM.Notifications.UndoVetoed";
@@ -603,16 +607,19 @@ function prepareRecordedRewind(tokenDoc, changed) {
     level: changed.level ?? src.level ?? null
   };
   let base = getBaseTokenMetrics(tokenDoc);
-  // Rewinding past a resize brings back a recorded size the current base cannot produce there, so the base
-  // follows it. A footprint the current base explains (including one clamped at the minimum scale) keeps it.
-  if ( !sameSize(computeTokenTransformAt(ctx, base, placement), placement) ) {
-    const scale = getScaleAtFootprint(ctx, placement);
-    base = {
-      ...base,
-      width: unscaleTokenDimension(ctx, placement.width, scale),
-      height: unscaleTokenDimension(ctx, placement.height, scale)
-    };
+  // Only a rewound movement that changed the base brings an earlier base back; the recorded footprint alone may
+  // come from other settings or a clamp, so it is replayed as is
+  const kept = new Set((changed._movementHistory ?? []).map(w => w.movementId));
+  const removed = (src._movementHistory ?? []).map(w => w.movementId).filter(id => !kept.has(id));
+  const history = tokenDoc.getFlag?.(MODULE_ID, BASE_HISTORY_FLAG) ?? [];
+  const restored = removed.map(id => history.find(entry => entry.movementId === id)).find(Boolean);
+  if ( restored ) {
+    base = { ...base, width: restored.width, height: restored.height };
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
+  }
+  if ( history.some(entry => !kept.has(entry.movementId)) ) {
+    setNestedProperty(changed, `flags.${MODULE_ID}.${BASE_HISTORY_FLAG}`,
+      history.filter(entry => kept.has(entry.movementId)));
   }
   const transform = computeTokenTransformAt(ctx, base, placement);
   setNestedProperty(changed, "texture.scaleX", transform.scaleX);
@@ -656,8 +663,9 @@ function unscaleTokenDimension(ctx, edited, scale) {
  */
 function prepareContinuation(tokenDoc, changed, options, ctx) {
   const movementId = options._movementArguments.movementId;
-  const stored = pendingResizes.get(movementId);
-  pendingResizes.delete(movementId);
+  const flagged = tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG);
+  const stored = (flagged?.movementId === movementId) ? flagged : null;
+  if ( flagged ) setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, createForcedDeletion());
   const originalBase = stored?.originalBase ?? getBaseTokenMetrics(tokenDoc);
   const waypoints = options.movement[tokenDoc.id].waypoints;
   const origin = getSourcePlacement(tokenDoc);
@@ -703,14 +711,21 @@ function createResizePlan(ctx, origin, waypoints, bases) {
 }
 
 /**
- * Remember a resize whose final segment the core has not reached yet.
- * @param {string} movementId
- * @param {object} intent
+ * Record, once per recorded movement, the base in effect before that movement changed it.
+ * @param {TokenDocument} tokenDoc
+ * @param {object} changed
+ * @param {object} move     The core movement operation
+ * @param {object} base     The base committed with this update
  */
-function rememberPendingResize(movementId, intent) {
-  pendingResizes.delete(movementId);
-  pendingResizes.set(movementId, intent);
-  if ( pendingResizes.size > MAX_PENDING_RESIZES ) pendingResizes.delete(pendingResizes.keys().next().value);
+function recordBaseHistory(tokenDoc, changed, move, base) {
+  const before = getBaseTokenMetrics(tokenDoc);
+  if ( !move?.recorded || sameSize(before, base) ) return;
+  const history = tokenDoc.getFlag?.(MODULE_ID, BASE_HISTORY_FLAG) ?? [];
+  if ( history.some(entry => entry.movementId === move.id) ) return;
+  const live = new Set((tokenDoc._source._movementHistory ?? []).map(w => w.movementId));
+  const next = [...history.filter(entry => live.has(entry.movementId)),
+    { movementId: move.id, width: before.width, height: before.height }];
+  setNestedProperty(changed, `flags.${MODULE_ID}.${BASE_HISTORY_FLAG}`, next.slice(-MAX_BASE_HISTORY));
 }
 
 /**
@@ -926,6 +941,7 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
   };
   const move = state.options?._movement?.[tokenDoc.id];
   const outcome = getMovementOutcome(move, moved);
+  let pendingIntent = null;
 
   if ( state.plan ) {
     // Keep the base of the waypoint whose segment the core stopped in, and carry the rest over to a continuation
@@ -937,13 +953,23 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
     const remaining = outcome.pendingCount ? bases.slice(-outcome.pendingCount) : [];
     // A planned move keeps every waypoint pending, and starting it later resubmits them as a continuation
     if ( move?.id && remaining.some(b => !sameSize(b, base)) ) {
-      rememberPendingResize(move.id, { bases: remaining, originalBase: base });
+      pendingIntent = { movementId: move.id, bases: remaining, originalBase: base };
     }
   } else if ( state.dimensionEdited && !(moved && state.target && sameSize(accepted, state.target, src)) ) {
-    // A resize the core refused must not leave a rescaled base behind
+    // A resize the core refused must not leave a rescaled base behind, but a planned one is kept for its start
+    if ( (outcome.kind === "planned") && move?.id ) {
+      pendingIntent = { movementId: move.id, bases: [state.base], originalBase: state.originalBase };
+    }
     base = { ...base, width: state.originalBase.width, height: state.originalBase.height };
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }
+
+  if ( pendingIntent ) setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, pendingIntent);
+  else if ( (outcome.kind !== "vetoed") && tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG) ) {
+    // A new movement replaces any plan whose resize was never started
+    setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, createForcedDeletion());
+  }
+  if ( moved ) recordBaseHistory(tokenDoc, changed, move, base);
 
   const placement = moved
     ? {

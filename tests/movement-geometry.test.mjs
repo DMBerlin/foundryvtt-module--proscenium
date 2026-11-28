@@ -71,6 +71,11 @@ test("getSizeEdits reports only the axes a waypoint changes, and selectReachedWa
   assert.equal(reached(wall, true, at(580, 2, 1)), 1);
   assert.equal(reached(wall, true, at(550, 2, 1)), 0);
   assert.equal(reached(wall, true, at(450, 1, 1)), -1);
+  // With the accepted path, a stop the core snapped off the line is matched to the leg that produced it
+  const snapped = (...passed) => ({ constrained: true, pending: { waypoints: [] }, passed: { waypoints: passed } });
+  assert.equal(reached(snapped(at(550, 2, 1), { ...at(600, 2, 1), x: 430 }), true, at(600, 2, 1)), 1);
+  assert.equal(reached(snapped({ ...at(500, 2, 1), x: 470 }), true, at(500, 2, 1)), 0);
+  assert.equal(reached(snapped(at(550, 2, 1), { ...at(560, 1, 1), intermediate: true }), true, at(550, 2, 1)), 0);
   // Planned and vetoed moves reach nothing; intermediate waypoints are not counted as pending
   assert.deepEqual(getMovementOutcome(pending(3), false), { kind: "planned", pendingCount: 3 });
   assert.deepEqual(getMovementOutcome(undefined, false), { kind: "vetoed", pendingCount: 0 });
