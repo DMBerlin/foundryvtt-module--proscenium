@@ -55,6 +55,7 @@ Não edite as seções de versão à mão.
 - O início de um turno de combate limpa os dados internos de movimento do token junto com o histórico do core.
 - Espaço em Opções Avançadas da Configuração de Cena abre a seção em vez de pausar o jogo.
 - Um movimento planejado em modo Token inteiro, iniciado depois que o token deixa o Proscenium ou a cena é desativada, usa o tamanho base em vez do tamanho em perspectiva.
+- Um movimento em modo Token inteiro retomado após um checkpoint, ou depois de trocar para Apenas arte, usa a geometria sem perspectiva e a âncora com que foi planejado.
 
 ## v0.2.0 - 2026-11-28
 
