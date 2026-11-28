@@ -28,7 +28,6 @@ const DIMENSION_EPSILON = 1e-6;
 /** Batch update options used for every Proscenium-originated scene sync. */
 const SCENE_SYNC_OPTIONS = Object.freeze({
   prosceniumSkip: true,
-  action: "displace",
   method: "config",
   autoRotate: false,
   showRuler: false,
@@ -297,6 +296,39 @@ function createForcedDeletion() {
 }
 
 /**
+ * Request that a restore of `fields` be applied as a single instant `displace` waypoint.
+ * Displacement teleports (no walls, no path, no region checkpoints along the way), so the core either
+ * applies the restored footprint as a whole or vetoes it as a whole; it can never stop halfway.
+ * An existing movement request for the token is left untouched.
+ * @param {object} options
+ * @param {string} tokenId
+ * @param {{x: number, y: number, width: number, height: number}} fields
+ */
+function requestDisplacement(options, tokenId, { x, y, width, height }) {
+  options.movement ??= {};
+  options.movement[tokenId] ??= { waypoints: [{ x, y, width, height, action: "displace" }] };
+}
+
+/**
+ * Undo a restore (opt-out or reset) whose footprint the core vetoed, keeping the stored base so the
+ * token's original size is never lost.
+ * @param {object} changed
+ */
+function revertRestoreTransition(changed) {
+  const flags = changed.flags?.[MODULE_ID];
+  if ( flags ) {
+    delete flags.exclude;
+    delete flags.base;
+  }
+  delete changed[`flags.${MODULE_ID}.base`];
+  if ( changed.texture ) {
+    delete changed.texture.scaleX;
+    delete changed.texture.scaleY;
+  }
+  delete changed.sort;
+}
+
+/**
  * Safely set a nested property on a plain object (works in both Foundry and Node tests).
  * @param {object} obj
  * @param {string} path
@@ -431,8 +463,10 @@ function restoreCreatedTokenBase(tokenDoc, ctx, anchorMode) {
  * Apply the restore fields for a token that just opted out of Proscenium.
  * @param {TokenDocument} tokenDoc
  * @param {object} changed
+ * @param {object} options
+ * @returns {{kind: "restore", requiresGeometry: boolean}}
  */
-function restoreExcludedTokenUpdate(tokenDoc, changed) {
+function restoreExcludedTokenUpdate(tokenDoc, changed, options) {
   const ctx = createTransformContext(tokenDoc);
   const src = tokenDoc._source;
   const placement = {
@@ -450,32 +484,13 @@ function restoreExcludedTokenUpdate(tokenDoc, changed) {
     changed.y = restored.y;
     changed.width = restored.width;
     changed.height = restored.height;
+    requestDisplacement(options, tokenDoc.id, restored);
   }
   setNestedProperty(changed, "texture.scaleX", restored.texture.scaleX);
   setNestedProperty(changed, "texture.scaleY", restored.texture.scaleY);
   changed.sort = restored.sort;
   setNestedProperty(changed, `flags.${MODULE_ID}.base`, createForcedDeletion());
-  return { kind: "exclude", restored, requiresGeometry: "width" in changed };
-}
-
-/**
- * Cancel an opt-out whose restored footprint the core refused to apply, keeping the stored base
- * so the token's original size is never lost.
- * @param {TokenDocument} tokenDoc
- * @param {object} changed
- */
-function revertExclusionTransition(tokenDoc, changed) {
-  const flags = changed.flags?.[MODULE_ID];
-  if ( flags ) {
-    delete flags.exclude;
-    delete flags.base;
-  }
-  if ( changed.texture ) {
-    delete changed.texture.scaleX;
-    delete changed.texture.scaleY;
-  }
-  delete changed.sort;
-  console.warn(`${MODULE_ID} | Opt-out of Token [${tokenDoc.id}] was cancelled because its movement was rejected.`);
+  return { kind: "restore", requiresGeometry: "width" in changed };
 }
 
 /**
@@ -489,14 +504,18 @@ function revertExclusionTransition(tokenDoc, changed) {
  * @param {object} options
  */
 export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
-  if ( !options || options.prosceniumSkip || preparedChanges.has(changed) ) return null;
+  if ( !options || preparedChanges.has(changed) ) return null;
+  if ( options.prosceniumSkip ) {
+    // Scene resets are atomic displacements; remember whether this entry depends on its footprint
+    return options.prosceniumRestore ? { kind: "restore", requiresGeometry: "width" in changed } : null;
+  }
   preparedChanges.add(changed);
 
   const flagChanges = changed.flags?.[MODULE_ID];
   const wasExcluded = isTokenExcluded(tokenDoc);
   const willBeExcluded = (flagChanges && ("exclude" in flagChanges)) ? flagChanges.exclude === true : wasExcluded;
   if ( willBeExcluded ) {
-    if ( !wasExcluded && tokenDoc.getFlag?.(MODULE_ID, "base") ) return restoreExcludedTokenUpdate(tokenDoc, changed);
+    if ( !wasExcluded && tokenDoc.getFlag?.(MODULE_ID, "base") ) return restoreExcludedTokenUpdate(tokenDoc, changed, options);
     return null;
   }
 
@@ -666,10 +685,13 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
   const src = tokenDoc._source;
   const moved = getMovementFields().some(k => k in changed);
 
-  if ( state.kind === "exclude" ) {
-    const { restored } = state;
-    const accepted = !state.requiresGeometry || ["x", "y", "width", "height"].every(k => changed[k] === restored[k]);
-    if ( !accepted ) revertExclusionTransition(tokenDoc, changed);
+  if ( state.kind === "restore" ) {
+    if ( state.requiresGeometry && !moved ) {
+      revertRestoreTransition(changed);
+      console.warn(`${MODULE_ID} | Restoring the base size of Token [${tokenDoc.id}] was vetoed; its stored base is kept.`);
+      globalThis.ui?.notifications?.warn?.(globalThis.game?.i18n?.format?.("PROSCENIUM.Notifications.RestoreVetoed",
+        { name: tokenDoc.name ?? tokenDoc.id }));
+    }
     return;
   }
 
@@ -790,11 +812,13 @@ export function applyPreviewPerspective(token, flags) {
  * @param {Scene} scene
  * @param {object[]} updates
  * @param {number} duration
+ * @param {object} [extraOptions]  Additional update options merged over {@link SCENE_SYNC_OPTIONS}
  * @returns {Promise<number>} Number of tokens the server actually updated
  */
-async function commitSceneTokenUpdates(scene, updates, duration) {
+async function commitSceneTokenUpdates(scene, updates, duration, extraOptions = {}) {
   if ( !updates.length ) return 0;
-  const updated = await scene.updateEmbeddedDocuments("Token", updates, { ...SCENE_SYNC_OPTIONS, animation: { duration } });
+  const options = { ...SCENE_SYNC_OPTIONS, animation: { duration }, ...extraOptions };
+  const updated = await scene.updateEmbeddedDocuments("Token", updates, options);
   return Array.isArray(updated) ? updated.length : 0;
 }
 
@@ -854,6 +878,7 @@ export async function resetSceneTokens(scene, { duration = 200 } = {}) {
   if ( !scene || !game.user?.isGM ) return 0;
   const config = getSceneConfig(scene);
   const updates = [];
+  const movement = {};
 
   for ( const tokenDoc of scene.tokens ) {
     if ( !tokenDoc.getFlag?.(MODULE_ID, "base") ) continue;
@@ -876,10 +901,11 @@ export async function resetSceneTokens(scene, { duration = 200 } = {}) {
       entryUpdate.y = restored.y;
       entryUpdate.width = restored.width;
       entryUpdate.height = restored.height;
+      requestDisplacement({ movement }, tokenDoc.id, restored);
     }
 
     updates.push(entryUpdate);
   }
 
-  return commitSceneTokenUpdates(scene, updates, duration);
+  return commitSceneTokenUpdates(scene, updates, duration, { movement, prosceniumRestore: true });
 }

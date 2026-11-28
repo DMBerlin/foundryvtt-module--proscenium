@@ -402,13 +402,33 @@ test("an opt-out whose restored footprint is rejected by the core keeps the toke
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
   const scaled = createMockTokenDoc(scene, { x: 475, y: 175, width: 0.5, height: 0.5, flags: { proscenium: { base } } });
   const optOut = { flags: { proscenium: { exclude: true } } };
-  const state = prepareTokenPerspectiveUpdate(scaled, optOut, {});
+  const options = {};
+  const state = prepareTokenPerspectiveUpdate(scaled, optOut, options);
+  // The restore is one instant displacement, so the core accepts or vetoes it as a whole
+  assert.deepEqual(options.movement[scaled.id].waypoints, [{ x: 450, y: 150, width: 1, height: 1, action: "displace" }]);
   for ( const k of MOVEMENT_FIELDS ) delete optOut[k];
   reconcileTokenPerspectiveUpdate(scaled, optOut, state);
   assert.equal("exclude" in optOut.flags.proscenium, false);
   assert.equal("base" in optOut.flags.proscenium, false);
   assert.equal("sort" in optOut, false);
   assert.equal(optOut.texture.scaleX, undefined);
+});
+
+test("a vetoed scene reset keeps the stored base instead of deleting it", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
+  const doc = createMockTokenDoc(scene, { x: 475, y: 175, width: 0.5, height: 0.5, flags: { proscenium: { base } } });
+  const options = { prosceniumSkip: true, prosceniumRestore: true };
+  const changed = { x: 450, y: 150, width: 1, height: 1, sort: 7, texture: { scaleX: 1, scaleY: 1 }, flags: { proscenium: { base: null } } };
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  for ( const k of MOVEMENT_FIELDS ) delete changed[k];
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.equal("base" in changed.flags.proscenium, false);
+  assert.equal("sort" in changed, false);
+  assert.equal(changed.texture.scaleX, undefined);
+
+  // Ordinary recalculation batches are left to the core untouched
+  assert.equal(prepareTokenPerspectiveUpdate(doc, { x: 1 }, { prosceniumSkip: true }), null);
 });
 
 test("handlePasteTokenData marks copies and cross-scene cuts but not same-scene cuts", () => {

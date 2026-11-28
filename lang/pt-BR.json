@@ -88,7 +88,8 @@
       "EnableSceneFirst": "Ative o Proscenium na Configuração da Cena antes de calibrar pela barra lateral.",
       "SavedCalibration": "Calibração de profundidade do Proscenium salva.",
       "SaveFailed": "Falha ao salvar a calibração de profundidade do Proscenium.",
-      "SyncFailed": "O Proscenium não conseguiu atualizar a perspectiva dos tokens nesta cena. Veja o console (F12) para detalhes."
+      "SyncFailed": "O Proscenium não conseguiu atualizar a perspectiva dos tokens nesta cena. Veja o console (F12) para detalhes.",
+      "RestoreVetoed": "O Proscenium não conseguiu restaurar o tamanho original de {name} porque o movimento foi bloqueado. O tamanho salvo foi mantido para que você possa tentar de novo."
     },
     "DepthZone": {
       "TypeLabel": "Proscenium: Zona de Profundidade",
