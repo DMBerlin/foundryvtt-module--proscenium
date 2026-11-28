@@ -136,6 +136,9 @@ export function findActiveDepthZone(scene, point, elevation = 0, levelId = null)
 
 /**
  * Resolve final perspective scale, sort direction, and sort offset for a given scene point.
+ *
+ * Fires the mutable `proscenium.resolveScale` hook so other packages can adjust the result
+ * (e.g. scale flying tokens by elevation). Listeners must be synchronous and side-effect free.
  * @param {Scene} scene
  * @param {{x: number, y: number}} anchor
  * @param {number} [elevation=0]
@@ -156,6 +159,11 @@ export function resolveScaleAtAnchor(scene, anchor, elevation = 0, levelId = nul
   } else {
     result = { scale: base.scale, sortOffset: 0, inverted: base.inverted, zone: null };
   }
+
+  globalThis.Hooks?.callAll?.(`${MODULE_ID}.resolveScale`, { scene, anchor, elevation, levelId, config, result });
+  const scale = Number(result.scale);
+  result.scale = Number.isFinite(scale) ? clampNumber(scale, SCALE_BOUNDS.MIN, SCALE_BOUNDS.MAX) : base.scale;
+  result.sortOffset = Number.isFinite(Number(result.sortOffset)) ? Number(result.sortOffset) : 0;
   return result;
 }
 

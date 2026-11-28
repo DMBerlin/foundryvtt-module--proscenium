@@ -8,7 +8,8 @@ import {
   handlePasteTokenData,
   handlePreCreateToken,
   prepareTokenPerspectiveUpdate,
-  reconcileTokenPerspectiveUpdate
+  reconcileTokenPerspectiveUpdate,
+  resolveScaleAtAnchor
 } from "../scripts/token-depth.mjs";
 
 const MOVEMENT_FIELDS = ["x", "y", "elevation", "width", "height", "depth", "shape", "level"];
@@ -352,4 +353,20 @@ test("excluded tokens are left untouched and opting out restores the base", () =
   assert.equal(optOut.y, 150);
   assert.equal(optOut.sort, 7);
   assert.equal("base" in optOut.flags.proscenium, true);
+});
+
+test("resolveScaleAtAnchor lets proscenium.resolveScale listeners adjust and clamps the result", () => {
+  const scene = createMockScene();
+  const listeners = [];
+  globalThis.Hooks = { callAll: (name, data) => listeners.forEach(fn => fn(name, data)) };
+  try {
+    listeners.push((name, data) => {
+      if ( name === "proscenium.resolveScale" ) data.result.scale *= 2;
+    });
+    assert.equal(resolveScaleAtAnchor(scene, { x: 500, y: 500 }).scale, 2);
+    listeners.push((name, data) => { data.result.scale = Infinity; });
+    assert.equal(resolveScaleAtAnchor(scene, { x: 500, y: 500 }).scale, 1);
+  } finally {
+    delete globalThis.Hooks;
+  }
 });

@@ -12,7 +12,8 @@ import {
   prepareTokenPerspectiveUpdate,
   recalculateSceneTokens,
   reconcileTokenPerspectiveUpdate,
-  resetSceneTokens
+  resetSceneTokens,
+  resolveScaleAtAnchor
 } from "./token-depth.mjs";
 
 const DEPTH_ZONE_KEY = `${MODULE_ID}.depthZone`;
@@ -35,11 +36,14 @@ function scheduleSceneSync(scene, action) {
     sceneSyncTimers.delete(scene.id);
     const prev = sceneSyncQueues.get(scene.id) ?? Promise.resolve();
     const next = prev
-      .then(() => {
+      .then(async () => {
         const liveScene = game.scenes?.get(scene.id);
         if ( !liveScene ) return;
-        if ( action === "reset" ) return resetSceneTokens(liveScene);
-        if ( getSceneConfig(liveScene).enabled ) return recalculateSceneTokens(liveScene);
+        let count = 0;
+        if ( action === "reset" ) count = await resetSceneTokens(liveScene);
+        else if ( getSceneConfig(liveScene).enabled ) count = await recalculateSceneTokens(liveScene);
+        else return;
+        Hooks.callAll(`${MODULE_ID}.sceneSynced`, liveScene, { action, count });
       })
       .catch(err => {
         console.error(`${MODULE_ID} | Failed to ${action} token perspective on Scene [${scene.id}]:`, err);
@@ -123,13 +127,20 @@ Hooks.once("setup", () => {
   if ( mod ) {
     mod.api = {
       getSceneConfig,
+      getScaleAt: (scene, point, { elevation = 0, level = null } = {}) => {
+        return resolveScaleAtAnchor(scene, point, elevation, level);
+      },
       isTokenExcluded,
       recalculateSceneTokens,
       resetSceneTokens,
       openCalibration: options => depthCalibration.open(options),
       closeCalibration: () => depthCalibration.close({ restoreSheet: true }),
-      // Compatibility alias
+      /** @deprecated since 0.3.0; use openCalibration/closeCalibration. */
       toggleGuides: force => {
+        foundry.utils.logCompatibilityWarning(
+          "game.modules.get(\"proscenium\").api.toggleGuides is deprecated. Use openCalibration/closeCalibration.",
+          { since: "0.3.0", until: "1.0.0" }
+        );
         if ( force === false ) {
           depthCalibration.close({ restoreSheet: true });
           return false;
@@ -137,6 +148,7 @@ Hooks.once("setup", () => {
         return openDirectCalibration();
       }
     };
+    Hooks.callAll(`${MODULE_ID}.ready`, mod.api);
   }
 });
 
