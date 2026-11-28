@@ -696,6 +696,13 @@ test("movement bookkeeping flags follow the core movement history and never reac
   prepareTokenPerspectiveUpdate(doc, undo, undoOptions);
   assert.deepEqual(undo.flags.proscenium.baseHistory.map(e => e.movementId), ["m0"]);
 
+  // A combat turn clears the core history and stops plans, so both bookkeeping flags go with it
+  const cleared = {};
+  assert.equal(prepareTokenPerspectiveUpdate(doc, cleared, { diff: false, noHook: true, _clearMovementHistory: true }), null);
+  commitFlags(doc, cleared);
+  assert.equal(doc.getFlag("proscenium", "baseHistory"), undefined);
+  assert.deepEqual(doc.getFlag("proscenium", "base"), base);
+
   // A copied or prototype token keeps its base but not another token's movement bookkeeping
   const copy = createMockTokenDoc(scene, { flags: { proscenium: { base, baseHistory: [{ movementId: "m0", width: 1, height: 1 }],
     pendingResize: { movementId: "p", sizes: [{ width: 2, height: 2 }] } } } });

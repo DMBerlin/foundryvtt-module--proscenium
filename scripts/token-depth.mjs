@@ -777,6 +777,13 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   }
   preparedChanges.add(changed);
   if ( options.isUndo ) return prepareUndo(tokenDoc, changed, options);
+  if ( options._clearMovementHistory ) {
+    // Combat turns clear the core movement history and stop any planned movement (foundry.mjs Combat#clearMovementHistories)
+    for ( const key of MOVEMENT_FLAGS ) {
+      if ( tokenDoc.getFlag?.(MODULE_ID, key) ) setNestedProperty(changed, `flags.${MODULE_ID}.${key}`, createForcedDeletion());
+    }
+    return null;
+  }
 
   const flagChanges = changed.flags?.[MODULE_ID];
   const wasExcluded = isTokenExcluded(tokenDoc);
