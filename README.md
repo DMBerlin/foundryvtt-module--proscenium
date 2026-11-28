@@ -48,9 +48,9 @@ Plane positions, scaling target, anchor, sorting, and clamping are under **Advan
 | **Plane Positions (Y)** | Vertical position of the Far and Near planes, as a fraction of the scene height. Values outside `0–1` are allowed. |
 | **Depth Scale** | Token scale on the Far and Near planes. |
 | **Perspective Growth** | `0` interpolates linearly; higher values compress distant depth. |
-| **Scaling Target** | `Auto (Hybrid)` (recommended), `Whole Token`, or `Artwork Only`. |
+| **Scaling Target** | **Auto (Hybrid)** (recommended), **Whole Token (width/height)**, or **Artwork Only (texture scale)**. |
 | **Depth Anchor Point** | Sample depth at the token's center or its bottom edge. |
-| **Auto Z-Order** | Draws foreground tokens over background tokens. |
+| **Auto Z-Order (Front/Back)** | Draws foreground tokens over background tokens. |
 | **Clamp Outside Planes** | Keeps the scale within the Far and Near values beyond the planes. |
 
 ## For developers
@@ -62,8 +62,8 @@ The API lives at `game.modules.get("proscenium").api`:
 | `getSceneConfig(scene)` | Normalized Proscenium settings of a scene. |
 | `getScaleAt(scene, {x, y}, {elevation, level})` | Returns `{scale, sortOffset, inverted, zone}` for a point, including Depth Zones. |
 | `isTokenExcluded(tokenDocument)` | Whether a token has opted out. |
-| `recalculateSceneTokens(scene, {duration})` | GM only. Re-applies perspective to every token. Returns the number of tokens updated. |
-| `resetSceneTokens(scene, {duration})` | GM only. Restores every token to its saved base size. |
+| `recalculateSceneTokens(scene, {duration})` | GM only. Re-applies perspective to every token that has not opted out. Returns the number of tokens the server updated. |
+| `resetSceneTokens(scene, {duration})` | GM only. Restores every token to its saved base size. Returns the number of tokens the server updated. |
 | `openCalibration({scene})` / `closeCalibration()` | Opens or closes the canvas calibration. |
 | `toggleGuides(force)` | **Deprecated** since 0.3.0. Use `openCalibration` / `closeCalibration`. |
 
@@ -72,7 +72,7 @@ Proscenium fires these hooks:
 | Hook | Arguments | Notes |
 | --- | --- | --- |
 | `proscenium.ready` | `api` | Fired during `setup`, once the API exists. |
-| `proscenium.resolveScale` | `{scene, anchor, elevation, levelId, config, result}` | Fired whenever a scale is computed. Listeners may change `result.scale` and `result.sortOffset`. They must be synchronous and fast, because the hook runs on every drag frame. |
+| `proscenium.resolveScale` | `{scene, anchor, elevation, levelId, config, result}` | Fired whenever a scale is computed. Listeners may change `result.scale` (clamped to `0.05–10`) and `result.sortOffset`; non-numeric values are ignored. They must be synchronous and fast, because the hook runs on every drag frame. |
 | `proscenium.sceneSynced` | `scene, {action, count}` | Fired after the active GM recalculates (`"recalculate"`) or restores (`"reset"`) a scene's tokens. |
 
 To opt a token out from code, set the flag `flags.proscenium.exclude = true`. Proscenium restores the token's original size on that update.
@@ -82,7 +82,7 @@ To opt a token out from code, set the flag `flags.proscenium.exclude = true`. Pr
 - Requires Foundry VTT **v14** and is verified on build **14.370**.
 - Designed for side-view or three-quarter "stage" art. On top-down battle maps, perspective scaling is usually not what you want.
 - Proscenium changes token `width`, `height`, `texture.scaleX`, `texture.scaleY`, and `sort`. Other modules that set those same fields on every update can fight with it. Use the per-token opt-out for such tokens.
-- Only the active GM recalculates a whole scene, so nothing runs while no GM is connected.
+- Moving, creating, and resizing tokens works for every user. Recalculating a whole scene (after calibration, Depth Zone edits, or scene resizing) is done by the active GM only, so it waits until a GM is connected.
 
 ## Uninstalling
 
