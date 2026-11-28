@@ -1,32 +1,97 @@
 # Proscenium
 
-**Proscenium** is a system-agnostic Foundry VTT v14+ module that brings **Z-axis perspective depth** to **Theater of the Mind** scenes using native Foundry VTT capabilities with zero external dependencies.
+[![CI](https://github.com/DMBerlin/foundryvtt-module--proscenium/actions/workflows/ci.yml/badge.svg)](https://github.com/DMBerlin/foundryvtt-module--proscenium/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/DMBerlin/foundryvtt-module--proscenium)](https://github.com/DMBerlin/foundryvtt-module--proscenium/releases/latest)
+![Foundry VTT v14](https://img.shields.io/badge/Foundry%20VTT-v14-orange)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Installation (Foundry VTT Native Module Manager)
+**Proscenium** adds **Z-axis perspective depth** to *Theater of the Mind* scenes in Foundry VTT v14. Tokens shrink as they walk toward the horizon and grow as they approach the viewer, and the ones in front are drawn over the ones behind.
 
-In Foundry VTT **Add-on Modules → Install Module**, paste the Manifest URL below:
+It works with **any game system** and has **no module dependencies**. Everything is built on native Foundry features: TokenDocument updates, Region Behaviors, and the token movement pipeline.
+
+## Installation
+
+In Foundry VTT, open **Add-on Modules → Install Module** and paste this manifest URL:
 
 ```text
 https://github.com/DMBerlin/foundryvtt-module--proscenium/releases/latest/download/module.json
 ```
 
-Future updates are delivered automatically through Foundry's built-in **Update** button.
+Updates arrive through Foundry's built-in **Update** button.
+
+## Quick start
+
+1. Open **Scene Configuration → Basics** and check **Enable Depth Perspective**.
+2. Click **Calibrate on Canvas**. Drag the **Far** and **Near** lines onto the horizon and the foreground of your background art, then set how small or large a token should look on each line.
+3. Click **Apply to Scene Settings** and save the scene. Tokens already on the scene are rescaled, and new or moved tokens follow the perspective automatically.
+
+GMs can also open the calibration from **Token Controls → Proscenium: Calibrate Depth on Canvas**, which saves straight to the scene.
 
 ## Features
 
-- **Far & Near Depth Planes:** Configure distant (`minScale`) and foreground (`maxScale`) planes on any scene so tokens scale naturally as they move closer to or further from the viewer.
-- **Transactional Canvas Calibration Mode:** Click **Calibrate on Canvas** in Scene Configuration (or use the Token Controls button) to drag Far/Near lines, slide 1×1 reference silhouettes horizontally along each plane, and move a free-roaming **Test Token** anywhere on the scene — with zero database writes until you **Apply** / **Save**.
-- **Perspective Growth Curve (`1/d`):** A single slider controls foreshortening from `0` (linear) to deep perspective, with a live halfway (`50%`) scale indicator.
-- **Hybrid Smart Scaling:**
-  - **Auto (Hybrid):** Scales `width`/`height` on Gridless scenes (scaling the whole token, ring, border, and hit area) and `texture.scaleX`/`scaleY` on gridded scenes (preserving grid footprint).
-  - Preserves base creature sizes (e.g., Small vs. Huge tokens), sort order, and horizontal/vertical token mirroring without drift.
-- **Live Drag Preview & Auto Z-Sorting:** Tokens smoothly shrink or grow under the cursor while being dragged and foreground tokens render cleanly in front of background tokens.
-- **Native `RegionBehavior` Depth Zones:** Add **Proscenium: Depth Zone** behaviors to Foundry Regions for balconies, raised stages, recessed alcoves, or sunken pits (`Fixed`, `Local Y Gradient`, or `Scale Multiplier` modes + custom Z-sort offset).
+- **Far and Near depth planes.** A token's scale is interpolated between `minScale` (far) and `maxScale` (near) according to where it stands.
+- **Perspective growth curve.** One slider goes from linear interpolation (`0`) to strong `1/d` foreshortening, with a live 50% indicator.
+- **Hybrid scaling.**
+  - On gridless scenes Proscenium changes the token's `width` and `height`, so the ring, border, and hit area scale too.
+  - On gridded scenes it changes `texture.scaleX` and `texture.scaleY`, so the grid footprint stays the same.
+  - The original size, mirroring, and sort order are saved in `flags.proscenium.base` and restored when Proscenium is turned off.
+- **Live previews and automatic Z-sorting.** Tokens resize while being dragged or placed, and the `sort` value follows depth.
+- **Depth Zones.** Add the **Proscenium: Depth Zone** behavior to any Region to handle balconies, stages, alcoves, or pits. Zones can use a fixed scale, a local gradient, or a multiplier, plus a sort offset.
+- **Per-token opt-out.** Check **Ignore Proscenium** in the token's (or the prototype token's) **Appearance** tab to keep that token at its own size.
 
-## Development & Release
+## Configuration
 
-```bash
-make check    # Validate module.json, i18n parity (en / pt-BR), JS syntax, and unit tests
-make package  # Build and verify dist/module.zip and dist/module.json for GitHub Release
-make link     # Symlink this worktree directly into FoundryVTT Data/modules/proscenium
-```
+Plane positions, scaling target, anchor, sorting, and clamping are under **Advanced Options**.
+
+| Setting | What it does |
+| --- | --- |
+| **Plane Positions (Y)** | Vertical position of the Far and Near planes, as a fraction of the scene height. Values outside `0–1` are allowed. |
+| **Depth Scale** | Token scale on the Far and Near planes. |
+| **Perspective Growth** | `0` interpolates linearly; higher values compress distant depth. |
+| **Scaling Target** | `Auto (Hybrid)` (recommended), `Whole Token`, or `Artwork Only`. |
+| **Depth Anchor Point** | Sample depth at the token's center or its bottom edge. |
+| **Auto Z-Order** | Draws foreground tokens over background tokens. |
+| **Clamp Outside Planes** | Keeps the scale within the Far and Near values beyond the planes. |
+
+## For developers
+
+The API lives at `game.modules.get("proscenium").api`:
+
+| Member | Description |
+| --- | --- |
+| `getSceneConfig(scene)` | Normalized Proscenium settings of a scene. |
+| `getScaleAt(scene, {x, y}, {elevation, level})` | Returns `{scale, sortOffset, inverted, zone}` for a point, including Depth Zones. |
+| `isTokenExcluded(tokenDocument)` | Whether a token has opted out. |
+| `recalculateSceneTokens(scene, {duration})` | GM only. Re-applies perspective to every token. Returns the number of tokens updated. |
+| `resetSceneTokens(scene, {duration})` | GM only. Restores every token to its saved base size. |
+| `openCalibration({scene})` / `closeCalibration()` | Opens or closes the canvas calibration. |
+| `toggleGuides(force)` | **Deprecated** since 0.3.0. Use `openCalibration` / `closeCalibration`. |
+
+Proscenium fires these hooks:
+
+| Hook | Arguments | Notes |
+| --- | --- | --- |
+| `proscenium.ready` | `api` | Fired during `setup`, once the API exists. |
+| `proscenium.resolveScale` | `{scene, anchor, elevation, levelId, config, result}` | Fired whenever a scale is computed. Listeners may change `result.scale` and `result.sortOffset`. They must be synchronous and fast, because the hook runs on every drag frame. |
+| `proscenium.sceneSynced` | `scene, {action, count}` | Fired after the active GM recalculates (`"recalculate"`) or restores (`"reset"`) a scene's tokens. |
+
+To opt a token out from code, set the flag `flags.proscenium.exclude = true`. Proscenium restores the token's original size on that update.
+
+## Compatibility and limitations
+
+- Requires Foundry VTT **v14** and is verified on build **14.370**.
+- Designed for side-view or three-quarter "stage" art. On top-down battle maps, perspective scaling is usually not what you want.
+- Proscenium changes token `width`, `height`, `texture.scaleX`, `texture.scaleY`, and `sort`. Other modules that set those same fields on every update can fight with it. Use the per-token opt-out for such tokens.
+- Only the active GM recalculates a whole scene, so nothing runs while no GM is connected.
+
+## Uninstalling
+
+Before disabling the module, turn off **Enable Depth Perspective** on each scene that uses it and save. This restores every token to its original size. If you have already disabled the module, re-enable it, turn Proscenium off on those scenes (or use **Restore Base Token Sizes** in Scene Configuration), and then disable it again.
+
+## Contributing
+
+Bug reports, translations, and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started, and please follow the [Code of Conduct](CODE_OF_CONDUCT.md). To report a security issue, see [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE) © Daniel Berlin
