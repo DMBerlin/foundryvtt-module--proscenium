@@ -33,6 +33,9 @@ Não edite as seções de versão à mão.
 - Desfazer (Ctrl+Z) após desativar o Proscenium em um token restaura o tamanho base e reativa o token corretamente.
 - Tokens recortados e colados em outra cena preservam o tamanho base; a calibração atualiza a prévia de tokens criados, movidos ou removidos.
 - Movimentos retomados após um checkpoint de Região ou executados a partir de um plano não são reescalados e concluem o redimensionamento pendente; Desfazer (Ctrl+Z) de movimentos restaura a perspectiva exata.
+- Waypoints parciais herdam campos do waypoint anterior como no core, e `TokenDocument#resize` mantém o centro calculado pelo core.
+- `revertRecordedMovement` reajusta a escala da arte para a posição restaurada, e um Desfazer vetado descarta também o histórico de movimento e a remoção do namespace de flags.
+- A calibração devolve o foco ao botão de origem depois que a ficha da cena é restaurada.
 
 ## v0.2.0 - 2026-11-28
 
