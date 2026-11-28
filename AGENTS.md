@@ -12,6 +12,7 @@ Guia operacional para manter coerência arquitetural, qualidade e segurança nas
   - `x`, `y` e `sort` em `TokenDocument` exigem inteiros (`Math.round`); `width` e `height` exigem números positivos (`>= 0.05`).
   - Subclasse `ProsceniumTokenDocument` registrada em `Hooks.once("i18nInit")` (após `init` de sistemas e antes de `initializeDocuments()` congelar `Scene.hierarchy`).
   - Subclasse `ProsceniumToken` registrada em `Hooks.once("setup")` (antes de `initializeCanvas()`), aplicando preview ao vivo apenas em `_previewType === "dragging" | "creation"` (nunca em `"config"`).
+  - Subclasse `ProsceniumTokenLayer` (`CONFIG.Canvas.layers.tokens.layerClass`) registrada no mesmo `setup`, apenas para retirar as flags internas de movimento (`pendingResize`, `baseHistory`) do histórico de Ctrl+Z.
   - Escala base do token salva em `flags.proscenium.base` (incluindo `width`, `height`, `scaleX`, `scaleY`, `sort`) e removida com `foundry.data.operators.ForcedDeletion`.
   - Zonas de Profundidade registradas via `RegionBehaviorType` nativo (`proscenium.depthZone`).
 - **Interface & Calibração:**

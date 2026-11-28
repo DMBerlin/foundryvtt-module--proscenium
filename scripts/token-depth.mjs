@@ -315,6 +315,31 @@ function computeRestoreFields(ctx, placement, base, anchorMode = ctx.config.anch
 }
 
 /**
+ * Whether a value is a plain data object rather than an update operator such as ForcedDeletion.
+ * @param {unknown} value
+ */
+function isPlainObject(value) {
+  return Boolean(value) && (Object.getPrototypeOf(value) === Object.prototype);
+}
+
+/**
+ * Remove Proscenium's movement bookkeeping from an Undo history entry of a token update. It follows the core
+ * movement state rather than the token's appearance, so Ctrl+Z must neither restore it nor spend a step on an update
+ * that only changed it (such as planning a movement).
+ * @param {object} entry  A `{_id, ...}` entry of the original values the core recorded for Undo
+ * @returns {object}      The same entry, without the bookkeeping and the objects left empty by its removal
+ */
+export function stripMovementBookkeeping(entry) {
+  const flags = entry.flags;
+  const ours = flags?.[MODULE_ID];
+  if ( !isPlainObject(ours) ) return entry;
+  for ( const key of MOVEMENT_FLAGS ) delete ours[key];
+  if ( Object.keys(ours).length === 0 ) delete flags[MODULE_ID];
+  if ( Object.keys(flags).length === 0 ) delete entry.flags;
+  return entry;
+}
+
+/**
  * Build a ForcedDeletion operator (Foundry v14+) or fallback null for unsetting a flag.
  */
 function createForcedDeletion() {
@@ -578,6 +603,15 @@ function createRestoreState(tokenDoc, geometry, { injectedMovement = null, notif
  * @param {object} options
  */
 function prepareUndo(tokenDoc, changed, options) {
+  const origin = options.movement?.[tokenDoc.id]?.waypoints?.at(-1);
+  const live = tokenDoc._source.flags?.[MODULE_ID];
+  const namespaceDeletion = changed.flags?.[MODULE_ID];
+  if ( namespaceDeletion && !isPlainObject(namespaceDeletion) && !origin && live
+    && MOVEMENT_FLAGS.some(key => key in live) ) {
+    // Deleting the namespace would also drop the bookkeeping of a movement this Undo leaves in place
+    changed.flags[MODULE_ID] = Object.fromEntries(Object.keys(live).filter(key => !MOVEMENT_FLAGS.includes(key))
+      .map(key => [key, createForcedDeletion()]));
+  }
   const flagChanges = changed.flags?.[MODULE_ID];
   const restoredBase = flagChanges?.base ?? changed[`flags.${MODULE_ID}.base`];
   const restoresBase = Boolean(restoredBase) && (typeof restoredBase === "object")
@@ -587,9 +621,8 @@ function prepareUndo(tokenDoc, changed, options) {
   if ( restoresBase && isTokenExcluded(tokenDoc) && !(flagChanges && ("exclude" in flagChanges)) ) {
     setNestedProperty(changed, `flags.${MODULE_ID}.exclude`, createForcedDeletion());
   }
-  const origin = options.movement?.[tokenDoc.id]?.waypoints?.at(-1);
-  // Planning adds no undo entry (foundry.mjs TokenLayer#storeHistory), so a snapshot's plan intent may be another plan's
-  if ( flagChanges && (Object.getPrototypeOf(flagChanges) === Object.prototype) ) delete flagChanges[PENDING_RESIZE_FLAG];
+  // Bookkeeping is kept out of the history (see stripMovementBookkeeping), but a snapshot taken before is not
+  if ( isPlainObject(flagChanges) ) delete flagChanges[PENDING_RESIZE_FLAG];
   delete changed[`flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`];
   if ( origin && tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG) ) {
     // The undo movement replaces the active plan
@@ -816,7 +849,7 @@ function recordBaseHistory(tokenDoc, changed, move, base) {
 function pruneBaseHistory(tokenDoc, changed, movementHistory, added = null) {
   // An Undo that deletes the whole namespace (an operator, not a plain object) already removes the history
   const pending = changed.flags?.[MODULE_ID];
-  if ( pending && (Object.getPrototypeOf(pending) !== Object.prototype) ) return;
+  if ( pending && !isPlainObject(pending) ) return;
   const history = tokenDoc.getFlag?.(MODULE_ID, BASE_HISTORY_FLAG) ?? [];
   const live = new Set(movementHistory.map(w => w.movementId));
   const next = history.filter(entry => live.has(entry.movementId));

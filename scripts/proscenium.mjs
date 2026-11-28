@@ -14,7 +14,8 @@ import {
   recalculateSceneTokens,
   reconcileTokenPerspectiveUpdate,
   resetSceneTokens,
-  resolveScaleAtAnchor
+  resolveScaleAtAnchor,
+  stripMovementBookkeeping
 } from "./token-depth.mjs";
 
 const DEPTH_ZONE_KEY = `${MODULE_ID}.depthZone`;
@@ -113,7 +114,7 @@ Hooks.once("i18nInit", () => {
   }
 });
 
-// Register Token placeable subclass & public API during `setup` (before `Game#initializeCanvas()`).
+// Register the Token placeable and TokenLayer subclasses & public API during `setup` (before `Game#initializeCanvas()`).
 Hooks.once("setup", () => {
   const BaseToken = CONFIG.Token.objectClass;
   if ( BaseToken && !BaseToken._prosceniumWrapped ) {
@@ -127,6 +128,21 @@ Hooks.once("setup", () => {
       }
     }
     CONFIG.Token.objectClass = ProsceniumToken;
+  }
+
+  const tokenLayer = CONFIG.Canvas.layers.tokens;
+  const BaseTokenLayer = tokenLayer?.layerClass;
+  if ( BaseTokenLayer && !BaseTokenLayer._prosceniumWrapped ) {
+    class ProsceniumTokenLayer extends BaseTokenLayer {
+      static _prosceniumWrapped = true;
+
+      /** @override */
+      storeHistory(type, data, options) {
+        if ( type === "update" ) data.forEach(stripMovementBookkeeping);
+        return super.storeHistory(type, data, options);
+      }
+    }
+    tokenLayer.layerClass = ProsceniumTokenLayer;
   }
 
   const mod = game.modules.get(MODULE_ID);

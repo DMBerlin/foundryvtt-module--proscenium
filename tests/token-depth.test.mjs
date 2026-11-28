@@ -12,7 +12,8 @@ import {
   prepareTokenPerspectiveUpdate,
   reconcileTokenPerspectiveUpdate,
   releaseInjectedMovement,
-  resolveScaleAtAnchor
+  resolveScaleAtAnchor,
+  stripMovementBookkeeping
 } from "../scripts/token-depth.mjs";
 
 const MOVEMENT_FIELDS = ["x", "y", "elevation", "width", "height", "depth", "shape", "level"];
@@ -812,6 +813,25 @@ test("a Whole token movement resumed without perspective replays the unscaled ge
   prepareTokenPerspectiveUpdate(undone.doc, replace, { isUndo: true,
     movement: { [undone.doc.id]: { waypoints: [{ x: 450, y: 450, width: 1, height: 1, action: "displace" }] } } });
   assert.equal(replace.flags.proscenium.pendingResize, null);
+  // Undoing the update that created the namespace deletes what it added, but not the bookkeeping of a live plan
+  const NamespaceDeletion = class ForcedDeletion {};
+  const created = { flags: { proscenium: new NamespaceDeletion() } };
+  prepareTokenPerspectiveUpdate(undone.doc, created, { isUndo: true });
+  assert.deepEqual(created.flags.proscenium, { base: null });
+  const moved = { flags: { proscenium: new NamespaceDeletion() } };
+  prepareTokenPerspectiveUpdate(undone.doc, moved, { isUndo: true,
+    movement: { [undone.doc.id]: { waypoints: [{ x: 450, y: 450, width: 1, height: 1, action: "displace" }] } } });
+  assert.ok(moved.flags.proscenium instanceof NamespaceDeletion);
+});
+
+test("Undo history leaves out movement bookkeeping, and drops an entry that only changed it", () => {
+  const planOnly = stripMovementBookkeeping({ _id: "t", flags: { proscenium: { pendingResize: { movementId: "a" } } } });
+  assert.deepEqual(planOnly, { _id: "t" });
+  const withBase = stripMovementBookkeeping({ _id: "t", flags: { proscenium: { base: { width: 1 }, baseHistory: [] },
+    other: { kept: true } } });
+  assert.deepEqual(withBase, { _id: "t", flags: { proscenium: { base: { width: 1 } }, other: { kept: true } } });
+  const deletion = new (class ForcedDeletion {})();
+  assert.equal(stripMovementBookkeeping({ _id: "t", flags: { proscenium: deletion } }).flags.proscenium, deletion);
 });
 
 test("starting a planned resize keeps appearance edits made after planning it", () => {
