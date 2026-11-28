@@ -790,11 +790,12 @@ export function applyPreviewPerspective(token, flags) {
  * @param {Scene} scene
  * @param {object[]} updates
  * @param {number} duration
+ * @returns {Promise<number>} Number of tokens the server actually updated
  */
 async function commitSceneTokenUpdates(scene, updates, duration) {
   if ( !updates.length ) return 0;
-  await scene.updateEmbeddedDocuments("Token", updates, { ...SCENE_SYNC_OPTIONS, animation: { duration } });
-  return updates.length;
+  const updated = await scene.updateEmbeddedDocuments("Token", updates, { ...SCENE_SYNC_OPTIONS, animation: { duration } });
+  return Array.isArray(updated) ? updated.length : 0;
 }
 
 /**
