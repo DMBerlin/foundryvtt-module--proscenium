@@ -44,6 +44,10 @@ Não edite as seções de versão à mão.
 - Reverter um movimento registrado sem redimensionamento mantém a base, mesmo em tamanhos limitados pela escala mínima.
 - Trocar de Token inteiro para Apenas arte mantém o token centrado no mesmo ponto.
 - Esc cancela a calibração mesmo com o seletor de forma em foco.
+- Um movimento barrado por uma parede em grade mantém a base do trecho em que parou.
+- Um redimensionamento planejado é mantido quando outro dono inicia o movimento, inclusive se planejado por campos diretos.
+- Reverter um movimento registrado só restaura a base quando aquele movimento a alterou.
+- Espaço e Enter acionam os botões do HUD de calibração em vez de pausar o jogo.
 
 ## v0.2.0 - 2026-11-28
 
