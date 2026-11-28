@@ -712,33 +712,65 @@ test("movement bookkeeping flags follow the core movement history and never reac
   assert.deepEqual(Object.keys(copy._source.flags.proscenium).sort(), ["base"]);
 });
 
-test("a Whole token plan started after the token opts out moves it at its unscaled size", () => {
-  const scene = createMockScene({ gridType: 0 });
+test("a Whole token movement resumed without perspective replays the unscaled geometry it was planned with", () => {
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
-  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
-  const options = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 650 }] } } };
-  const changed = {};
-  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
-  const planned = options.movement[doc.id].waypoints.map(w => ({ ...w }));
-  assert.ok(planned[0].width > 1);
-  for ( const k of ["x", "y", "width", "height"] ) delete changed[k];
-  options._movement = { [doc.id]: { id: "plan-1", pending: { waypoints: planned.map(w => ({ ...w })) } } };
-  reconcileTokenPerspectiveUpdate(doc, changed, state);
-  commitFlags(doc, changed);
+  // Plan (or stop at a checkpoint before) waypoints toward the front, where Whole token mode enlarges them
+  const begin = (proscenium, waypoints, stopAt = null) => {
+    const scene = createMockScene({ gridType: 0, proscenium });
+    const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+    const options = { movement: { [doc.id]: { waypoints } } };
+    const changed = {};
+    const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+    const scaled = options.movement[doc.id].waypoints.map(w => ({ ...w }));
+    for ( const k of ["x", "y", "width", "height"] ) delete changed[k];
+    if ( stopAt !== null ) Object.assign(changed, scaled[stopAt]);
+    const pending = scaled.slice(stopAt === null ? 0 : stopAt + 1);
+    options._movement = { [doc.id]: { id: "m-1", pending: { waypoints: pending.map(w => ({ ...w })) } } };
+    reconcileTokenPerspectiveUpdate(doc, changed, state);
+    commitFlags(doc, changed);
+    return { scene, doc, pending };
+  };
+  // The core hands its frozen pending waypoints to the continuation
+  const resume = (doc, pending) => {
+    const changed = {};
+    const options = { movement: { [doc.id]: { waypoints: pending.map(w => Object.freeze({ ...w })) } },
+      _movementArguments: { movementId: "m-1", continuationId: "c" } };
+    const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+    commitFlags(doc, changed);
+    return { state, changed, waypoints: options.movement[doc.id].waypoints };
+  };
+  const centerX = w => w.x + (w.width * 50);
+  const bottom = w => w.y + (w.height * 100);
 
   // Opting out where the footprint already matches the base moves nothing, so the core keeps the plan
-  doc._source.flags.proscenium.exclude = true;
-  delete doc._source.flags.proscenium.base;
-  const started = {};
-  const startOptions = { movement: { [doc.id]: { waypoints: planned.map(w => ({ ...w })) } },
-    _movementArguments: { movementId: "plan-1", continuationId: "c", planned: true } };
-  assert.equal(prepareTokenPerspectiveUpdate(doc, started, startOptions), null);
-  const [wp] = startOptions.movement[doc.id].waypoints;
-  assert.deepEqual([wp.width, wp.height], [1, 1]);
-  // The token keeps the anchor the plan was drawn to
-  assert.ok(Math.abs((wp.x + 50) - (planned[0].x + (planned[0].width * 50))) <= 1);
-  commitFlags(doc, started);
-  assert.equal(doc.getFlag("proscenium", "pendingResize"), undefined);
+  const optOut = begin({}, [{ x: 450, y: 650 }]);
+  assert.ok(optOut.pending[0].width > 1);
+  optOut.doc._source.flags.proscenium.exclude = true;
+  delete optOut.doc._source.flags.proscenium.base;
+  const unscaled = resume(optOut.doc, optOut.pending);
+  assert.equal(unscaled.state, null);
+  assert.deepEqual([unscaled.waypoints[0].width, unscaled.waypoints[0].height], [1, 1]);
+  assert.ok(Math.abs(centerX(unscaled.waypoints[0]) - centerX(optOut.pending[0])) <= 1);
+  assert.equal(optOut.doc.getFlag("proscenium", "pendingResize"), undefined);
+
+  // A disabled scene keeps the anchor the plan was drawn with, even if the anchor setting changed since
+  const disabled = begin({ anchorMode: "feet" }, [{ x: 450, y: 650 }]);
+  Object.assign(disabled.scene.flags.proscenium, { enabled: false, anchorMode: "center" });
+  const [feet] = resume(disabled.doc, disabled.pending).waypoints;
+  assert.ok(Math.abs(bottom(feet) - bottom(disabled.pending[0])) <= 1);
+
+  // A movement stopped at a checkpoint resumes its remaining leg unscaled too
+  const checkpoint = begin({}, [{ x: 450, y: 550 }, { x: 450, y: 700 }], 0);
+  checkpoint.doc._source.flags.proscenium.exclude = true;
+  const [rest] = resume(checkpoint.doc, checkpoint.pending).waypoints;
+  assert.deepEqual([rest.width, rest.height], [1, 1]);
+
+  // Switching to Artwork only resizes the artwork instead, from the unscaled footprint
+  const artwork = begin({}, [{ x: 450, y: 650 }]);
+  artwork.scene.flags.proscenium.scalingMode = "texture";
+  const switched = resume(artwork.doc, artwork.pending);
+  assert.deepEqual([switched.waypoints[0].width, switched.waypoints[0].height], [1, 1]);
+  assert.ok(switched.changed.texture.scaleX > 1);
 });
 
 test("starting a planned resize keeps appearance edits made after planning it", () => {
