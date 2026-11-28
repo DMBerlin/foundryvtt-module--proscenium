@@ -105,7 +105,8 @@ class DepthCalibrationSession {
   #sessionId = 0;
   #tokenPreviewContainer = null;
   #tokenPreviewSprites = new Map();
-  #hiddenTokenMeshes = new Set();
+  /** @type {Map<string, PIXI.DisplayObject>} Original token meshes hidden by the preview, keyed by token id. */
+  #hiddenTokenMeshes = new Map();
 
   get active() {
     return this.#active;
@@ -794,16 +795,16 @@ class DepthCalibrationSession {
       // Temporarily hide the unscaled original mesh without touching mesh.visible or document fields
       if ( token.mesh.renderable ) {
         token.mesh.renderable = false;
-        this.#hiddenTokenMeshes.add(token.mesh);
+        this.#hiddenTokenMeshes.set(doc.id, token.mesh);
       }
     }
 
-    // Remove preview sprites for tokens that were deleted or hidden during calibration
+    // Drop previews of tokens that were deleted, hidden, or opted out during calibration and show their mesh again
     for ( const [id, sprite] of this.#tokenPreviewSprites.entries() ) {
-      if ( !seenIds.has(id) ) {
-        if ( !sprite.destroyed ) sprite.destroy();
-        this.#tokenPreviewSprites.delete(id);
-      }
+      if ( seenIds.has(id) ) continue;
+      if ( !sprite.destroyed ) sprite.destroy();
+      this.#tokenPreviewSprites.delete(id);
+      this.#restoreTokenMesh(id);
     }
 
     // Mirror the token layer: higher elevation always draws above, then perspective sort decides
@@ -816,15 +817,22 @@ class DepthCalibrationSession {
    * Restore original token meshes and dispose isolated preview sprites (zero document mutation).
    */
   #clearTokenPreviews() {
-    for ( const mesh of this.#hiddenTokenMeshes ) {
-      if ( mesh && !mesh.destroyed ) mesh.renderable = true;
-    }
-    this.#hiddenTokenMeshes.clear();
+    for ( const id of [...this.#hiddenTokenMeshes.keys()] ) this.#restoreTokenMesh(id);
 
     for ( const sprite of this.#tokenPreviewSprites.values() ) {
       if ( sprite && !sprite.destroyed ) sprite.destroy();
     }
     this.#tokenPreviewSprites.clear();
+  }
+
+  /**
+   * Make a token mesh hidden by the calibration preview renderable again.
+   * @param {string} id
+   */
+  #restoreTokenMesh(id) {
+    const mesh = this.#hiddenTokenMeshes.get(id);
+    if ( mesh && !mesh.destroyed ) mesh.renderable = true;
+    this.#hiddenTokenMeshes.delete(id);
   }
 
   #updateStandInToken(token, x, y, w, h, labelText, uiScale, zoom, shape = "rounded") {
