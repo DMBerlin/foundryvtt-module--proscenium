@@ -7,8 +7,11 @@ import {
   getBaseTokenMetrics,
   handlePasteTokenData,
   handlePreCreateToken,
-  prepareTokenPerspectiveUpdate
+  prepareTokenPerspectiveUpdate,
+  reconcileTokenPerspectiveUpdate
 } from "../scripts/token-depth.mjs";
+
+const MOVEMENT_FIELDS = ["x", "y", "elevation", "width", "height", "depth", "shape", "level"];
 
 function createMockScene({
   gridType = 0,
@@ -268,5 +271,47 @@ test("prepareTokenPerspectiveUpdate scales every token in a shared-options batch
   assert.equal(cutPasteChanges.width, 1.5);
   assert.equal(cutPasteChanges.height, 1.5);
   assert.equal(cutPasteChanges.flags?.proscenium?.base, undefined);
+});
+
+
+test("reconcileTokenPerspectiveUpdate follows the destination the core actually accepted", () => {
+  // Gridded scene -> texture mode. Token center at y=500 (scale 1.0).
+  const scene = createMockScene({ gridType: 1 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+
+  // 1. Requested move to the foreground (center y=800) is truncated by a wall at center y=600 (scale ~1.1667)
+  const constrained = {};
+  const constrainedOptions = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 750 }] } } };
+  prepareTokenPerspectiveUpdate(doc, constrained, constrainedOptions);
+  assert.equal(constrained.texture.scaleX, 1.5);
+  constrained.x = 450;
+  constrained.y = 550;
+  reconcileTokenPerspectiveUpdate(doc, constrained, constrainedOptions);
+  assert.equal(constrained.texture.scaleX, 1.1667);
+  assert.equal(constrained.sort, 600);
+
+  // 2. Planned (or fully blocked) move: the core strips every movement field
+  const planned = {};
+  const plannedOptions = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 750 }] } } };
+  prepareTokenPerspectiveUpdate(doc, planned, plannedOptions);
+  for ( const k of MOVEMENT_FIELDS ) delete planned[k];
+  reconcileTokenPerspectiveUpdate(doc, planned, plannedOptions);
+  assert.equal(planned.texture.scaleX, 1);
+  assert.equal(planned.sort, 500);
+});
+
+test("reconcileTokenPerspectiveUpdate keeps the base when the core drops a resize", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const changed = { width: 2, height: 2 };
+  const options = {};
+  prepareTokenPerspectiveUpdate(doc, changed, options);
+  assert.equal(changed.flags.proscenium.base.width, 2);
+  for ( const k of MOVEMENT_FIELDS ) delete changed[k];
+  reconcileTokenPerspectiveUpdate(doc, changed, options);
+  assert.equal(changed.flags.proscenium.base.width, 1);
+  assert.equal(changed.flags.proscenium.base.height, 1);
 });
 

@@ -9,6 +9,7 @@ import {
   handlePreCreateToken,
   prepareTokenPerspectiveUpdate,
   recalculateSceneTokens,
+  reconcileTokenPerspectiveUpdate,
   resetSceneTokens
 } from "./token-depth.mjs";
 
@@ -90,7 +91,10 @@ Hooks.once("i18nInit", () => {
       /** @override */
       async _preUpdate(changed, options, user) {
         prepareTokenPerspectiveUpdate(this, changed, options);
-        return super._preUpdate(changed, options, user);
+        const allowed = await super._preUpdate(changed, options, user);
+        if ( allowed === false ) return false;
+        reconcileTokenPerspectiveUpdate(this, changed, options);
+        return allowed;
       }
     }
     CONFIG.Token.documentClass = ProsceniumTokenDocument;
