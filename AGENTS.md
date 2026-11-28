@@ -28,11 +28,13 @@ Guia operacional para manter coerência arquitetural, qualidade e segurança nas
 ├── CHANGELOG.md                 # Keep a Changelog + SemVer (gerenciado por tools/changelog.mjs)
 ├── Makefile                     # Validação, testes, package, bundle, link/deploy local
 ├── LICENSE                      # Licença MIT
+├── CONTRIBUTING.md / SECURITY.md / CODE_OF_CONDUCT.md
 ├── .github/
 │   ├── workflows/               # ci.yml (push/PR) e release.yml (tag vX.Y.Z -> GitHub Release)
 │   └── skills/                  # Skills do repositório (commit, release)
 ├── tools/
 │   ├── changelog.mjs            # CLI para Unreleased, SemVer, release e notas
+│   ├── check-i18n.mjs           # Valida module.json e paridade de chaves entre idiomas
 │   └── package.sh               # Empacota e valida dist/module.zip e dist/module.json
 ├── lang/                        # en.json e pt-BR.json (paridade obrigatória)
 ├── scripts/
@@ -40,7 +42,9 @@ Guia operacional para manter coerência arquitetural, qualidade e segurança nas
 │   ├── perspective.mjs          # Matemática pura testável em Node (curva 1/d, zonas, âncoras)
 │   ├── token-depth.mjs          # Ciclo de vida de TokenDocument/Token, batch move, Z-sort
 │   ├── depth-zone-behavior.mjs  # RegionBehaviorType nativo (proscenium.depthZone)
-│   ├── depth-guides.mjs         # Sessão transacional de calibração no Canvas (PIXI + HUD)
+│   ├── depth-guides.mjs         # Sessão transacional de calibração no Canvas (PIXI)
+│   ├── calibration-hud.mjs      # HUD da calibração (markup escapado e eventos)
+│   ├── token-config.mjs         # Opt-out por token (flags.proscenium.exclude) na TokenConfig
 │   ├── scene-config.mjs         # Injeção na aba Básico da SceneConfig e rascunho seguro
 │   └── proscenium.mjs           # Entrypoint e hooks do Foundry v14
 ├── templates/scene-depth-tab.hbs
@@ -53,7 +57,7 @@ Guia operacional para manter coerência arquitetural, qualidade e segurança nas
 ## 3. Validação Obrigatória & Fluxo de Release
 
 Antes de encerrar qualquer tarefa ou commitar, execute e garanta **0 erros**:
-- `make check` — valida `module.json`, paridade `en.json` ↔ `pt-BR.json`, sintaxe `node --check` em `scripts/*.mjs`, `tools/*.mjs` e `tests/*.mjs`, e roda `node --test tests/*.test.mjs`.
+- `make check` — valida `module.json`, paridade `en.json` ↔ `pt-BR.json` (`tools/check-i18n.mjs`), sintaxe `node --check` em `scripts/*.mjs`, `tools/*.mjs` e `tests/*.mjs`, e roda `node --test tests/*.test.mjs`.
 - `make package` — gera e valida `dist/module.zip` e `dist/module.json` (usado pelo CI e pelo workflow de Release).
 
 ### Skills do Repositório (`.github/skills/`)
