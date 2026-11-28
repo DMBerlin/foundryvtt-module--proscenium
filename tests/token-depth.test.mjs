@@ -517,6 +517,17 @@ test("revertRecordedMovement keeps the recorded geometry and rescales the artwor
   reconcileTokenPerspectiveUpdate(doc, vetoed, vetoState);
   assert.equal(vetoed.texture.scaleX, undefined);
   assert.equal("_movementHistory" in vetoed, false);
+  // Rewinding past a resize brings back the recorded size, and the base follows it unless the core vetoes it
+  const resized = createMockTokenDoc(scene, { x: 400, y: 700, width: 2, height: 2,
+    flags: { proscenium: { base: { ...base, width: 2, height: 2 } } } });
+  const back = { x: 450, y: 750, width: 1, height: 1, action: "displace", _movementHistory: [] };
+  reconcileTokenPerspectiveUpdate(resized, back, prepareTokenPerspectiveUpdate(resized, back, { isUndo: true }));
+  assert.deepEqual([back.flags.proscenium.base.width, back.flags.proscenium.base.height], [1, 1]);
+  const blocked = { x: 450, y: 750, width: 1, height: 1, action: "displace", _movementHistory: [] };
+  const blockedState = prepareTokenPerspectiveUpdate(resized, blocked, { isUndo: true });
+  for ( const k of ["x", "y", "width", "height"] ) delete blocked[k];
+  reconcileTokenPerspectiveUpdate(resized, blocked, blockedState);
+  assert.equal(blocked.flags.proscenium.base, undefined);
 });
 
 test("a movement resumed after a Region checkpoint is not rescaled and carries its pending resize", () => {

@@ -593,18 +593,54 @@ function prepareRecordedRewind(tokenDoc, changed) {
   if ( !config.enabled || isTokenExcluded(tokenDoc) || !tokenDoc.getFlag?.(MODULE_ID, "base") ) return null;
   const ctx = createTransformContext(tokenDoc, scene, config);
   const src = tokenDoc._source;
-  const transform = computeTokenTransformAt(ctx, getBaseTokenMetrics(tokenDoc), {
+  const placement = {
     x: changed.x ?? src.x,
     y: changed.y ?? src.y,
     width: changed.width ?? src.width,
     height: changed.height ?? src.height,
     elevation: changed.elevation ?? src.elevation ?? 0,
     level: changed.level ?? src.level ?? null
-  });
+  };
+  let base = getBaseTokenMetrics(tokenDoc);
+  // Rewinding past a resize brings back the recorded size, so the base follows it
+  if ( !sameSize(placement, src) ) {
+    const scale = getScaleAtFootprint(ctx, placement);
+    base = {
+      ...base,
+      width: unscaleTokenDimension(ctx, placement.width, scale),
+      height: unscaleTokenDimension(ctx, placement.height, scale)
+    };
+    setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
+  }
+  const transform = computeTokenTransformAt(ctx, base, placement);
   setNestedProperty(changed, "texture.scaleX", transform.scaleX);
   setNestedProperty(changed, "texture.scaleY", transform.scaleY);
   if ( config.autoSort ) changed.sort = transform.sort;
   return createRestoreState(tokenDoc, changed, { notifyKey: null });
+}
+
+/**
+ * Perspective scale at the anchor of a footprint, never below the minimum scale.
+ * @param {ReturnType<typeof createTransformContext>} ctx
+ * @param {{x: number, y: number, width: number, height: number, elevation: number, level: string|null}} footprint
+ */
+function getScaleAtFootprint(ctx, footprint) {
+  const { widthPx, heightPx } = ctx.getPixelSize(footprint.width, footprint.height);
+  const anchor = getAnchorPoint({ x: footprint.x, y: footprint.y, widthPx, heightPx }, ctx.config.anchorMode);
+  const { scale } = resolveScaleAtAnchor(ctx.scene, anchor, footprint.elevation, footprint.level, ctx.config);
+  return Math.max(SCALE_BOUNDS.MIN, scale);
+}
+
+/**
+ * Translate an on-screen size into the unscaled base size (Whole Token mode) or keep it (Artwork Only mode).
+ * @param {ReturnType<typeof createTransformContext>} ctx
+ * @param {number} edited
+ * @param {number} scale
+ */
+function unscaleTokenDimension(ctx, edited, scale) {
+  return ctx.scalingTarget === SCALING_MODES.DIMENSIONS
+    ? roundTo(clampNumber(Number(edited) / scale, SCALE_BOUNDS.MIN, 100), 4)
+    : Math.max(SCALE_BOUNDS.MIN, Number(edited));
 }
 
 /**
@@ -755,15 +791,8 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   }
 
   // Translate explicit GM/API size or texture-scale edits into updated unscaled base metrics
-  const scaleAt = footprint => {
-    const { widthPx, heightPx } = ctx.getPixelSize(footprint.width, footprint.height);
-    const anchor = getAnchorPoint({ x: footprint.x, y: footprint.y, widthPx, heightPx }, config.anchorMode);
-    const { scale } = resolveScaleAtAnchor(scene, anchor, footprint.elevation, footprint.level, config);
-    return Math.max(SCALE_BOUNDS.MIN, scale);
-  };
-  const unscaleDimension = (edited, scale) => (scalingTarget === SCALING_MODES.DIMENSIONS
-    ? roundTo(clampNumber(Number(edited) / scale, SCALE_BOUNDS.MIN, 100), 4)
-    : Math.max(SCALE_BOUNDS.MIN, Number(edited)));
+  const scaleAt = footprint => getScaleAtFootprint(ctx, footprint);
+  const unscaleDimension = (edited, scale) => unscaleTokenDimension(ctx, edited, scale);
 
   if ( directDimEdited || textureScaleEdited ) {
     // A direct edit keeps the old position, so its anchor is pinned with the pre-resize size
