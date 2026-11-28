@@ -71,8 +71,8 @@ class DepthCalibrationSession {
       return false;
     }
 
-    // Close any prior session cleanly before opening a new one
-    this.close({ restoreSheet: false });
+    // Close any prior session cleanly (restoring its sheet if minimized) before opening a new one
+    this.close({ restoreSheet: true });
 
     const baseCfg = normalizeSceneConfig(seedConfig ?? getSceneConfig(targetScene));
     this.#active = true;
@@ -420,7 +420,7 @@ class DepthCalibrationSession {
         this.#draft.curve = this.#draft.depthStrength <= 0 ? CURVE_TYPES.LINEAR : CURVE_TYPES.PERSPECTIVE;
         this.#growthEdited = true;
       } else if ( field === "horizonY" || field === "foregroundY" ) {
-        this.#draft[field] = roundTo(num, 4);
+        this.#draft[field] = roundTo(clampNumber(num, -2, 3), 4);
       }
       this.#redrawAll();
     });

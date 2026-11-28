@@ -41,16 +41,17 @@ export function applyCalibrationToSceneConfig(app, changes) {
     const input = fieldset.querySelector(`[name="flags.${MODULE_ID}.${key}"]`);
     if ( !input ) continue;
 
-    if ( key === "depthStrength" && input.tagName === "RANGE-PICKER" ) {
-      const currentMax = Number(input.getAttribute("max") ?? 6);
-      if ( Number(value) > currentMax ) input.setAttribute("max", String(Math.ceil(Number(value))));
+    if ( input.type === "checkbox" ) {
+      input.checked = Boolean(value);
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if ( input.tagName === "RANGE-PICKER" ) {
+      // Foundry's <range-picker> dispatches input/change automatically when setting .value
+      input.value = String(value);
+    } else {
+      input.value = String(value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
     }
-
-    if ( input.type === "checkbox" ) input.checked = Boolean(value);
-    else input.value = String(value);
-
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
   }
 }
 
@@ -110,12 +111,14 @@ export async function injectSceneConfigSection(app, element) {
     return;
   }
 
-  // Show/hide detail fields when toggling Enabled
+  // Show/hide detail fields & reset row when toggling Enabled
   const enabledCheckbox = fieldset.querySelector(`input[name="flags.${MODULE_ID}.enabled"]`);
   const detailFields = fieldset.querySelector(".proscenium-scene-fields");
+  const resetRow = fieldset.querySelector(".proscenium-reset-row");
   if ( enabledCheckbox && detailFields ) {
     enabledCheckbox.addEventListener("change", () => {
       detailFields.hidden = !enabledCheckbox.checked;
+      if ( resetRow ) resetRow.hidden = enabledCheckbox.checked;
     });
   }
 
@@ -179,10 +182,17 @@ export async function injectSceneConfigSection(app, element) {
   });
 
   // Recovery button (only rendered when saved perspective is off and tokens still have base flags)
-  fieldset.querySelector('[data-proscenium-action="reset-all"]')?.addEventListener("click", async () => {
-    const count = await resetSceneTokens(app.document);
-    ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.ResetCount", { count }));
-    app.render();
+  fieldset.querySelector('[data-proscenium-action="reset-all"]')?.addEventListener("click", async event => {
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    try {
+      const count = await resetSceneTokens(app.document);
+      ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.ResetCount", { count }));
+      resetRow?.remove();
+    } catch(err) {
+      console.error(`${MODULE_ID} | Failed to reset token sizes:`, err);
+      btn.disabled = false;
+    }
   });
 }
 

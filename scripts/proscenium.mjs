@@ -137,8 +137,7 @@ Hooks.on("getSceneControlButtons", controls => {
     order: 98,
     button: true,
     visible: game.user.isGM,
-    onChange: () => openDirectCalibration(),
-    onClick: () => openDirectCalibration()
+    onChange: () => openDirectCalibration()
   };
 
   if ( Array.isArray(controls) ) {
