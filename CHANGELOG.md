@@ -10,6 +10,25 @@ Não edite as seções de versão à mão.
 
 ## Unreleased
 
+### Added
+
+- Opção por token "Ignorar Proscenium" (flags.proscenium.exclude) na aba Aparência da configuração de token e do protótipo.
+- API getScaleAt e hooks proscenium.ready, proscenium.resolveScale e proscenium.sceneSynced para integração com outros módulos.
+- Guia de contribuição, política de segurança, código de conduta e templates de issue e pull request.
+
+### Changed
+
+- HUD da calibração com conteúdo escapado, rótulos acessíveis e redesenho limitado a um por quadro.
+- A verificação de paridade i18n do make check passa a usar Node em vez de Python.
+- toggleGuides da API está depreciado em favor de openCalibration e closeCalibration (remoção prevista para 1.0.0).
+
+### Fixed
+
+- Escala de textura e ordenação (sort) agora derivam do movimento aceito pelo core, sem persistir valores de movimentos rejeitados ou restritos.
+- Tokens colados em cenas com Proscenium desativado restauram o tamanho base salvo.
+- Regiões criadas já com Zonas de Profundidade recalculam os tokens da cena.
+- Falhas de sincronização da cena e de injeção na SceneConfig passam a ser registradas e notificadas.
+
 ## v0.2.0 - 2026-11-28
 
 **Compatibilidade:** Foundry VTT (mínimo 14, verificado 14.370)
