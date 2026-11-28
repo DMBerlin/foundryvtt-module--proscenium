@@ -82,7 +82,8 @@ To opt a token out from code, set the flag `flags.proscenium.exclude = true`. Pr
 - Requires Foundry VTT **v14** and is verified on build **14.370**.
 - Designed for side-view or three-quarter "stage" art. On top-down battle maps, perspective scaling is usually not what you want.
 - Proscenium changes token `width`, `height`, `texture.scaleX`, `texture.scaleY`, and `sort`. Other modules that set those same fields on every update can fight with it. Use the per-token opt-out for such tokens.
-- Moving, creating, and resizing tokens works for every user. Recalculating a whole scene (after calibration, Depth Zone edits, or scene resizing) is done by the active GM only, so it waits until a GM is connected.
+- Moving, creating, and resizing tokens works for every user. Recalculating a whole scene (after calibration, Depth Zone edits, or scene resizing) is done only by a GM who is connected when the change happens; it is not replayed later. To catch up, a GM can run `game.modules.get("proscenium").api.recalculateSceneTokens(canvas.scene)`.
+- When a size restore (opt-out or reset) is blocked by a system or module that vetoes token movement, Proscenium keeps the saved base and shows a warning, so you can retry.
 
 ## Uninstalling
 
