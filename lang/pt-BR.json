@@ -77,7 +77,7 @@
         "Hint": "Impede que tokens além dos planos de Fundo ou Frente ultrapassem as escalas definidas."
       },
       "Actions": {
-        "Calibrate": "Calibrar no Canvas…",
+        "Calibrate": "Calibrar no Canvas",
         "ResetAll": "Restaurar Tamanhos Base",
         "ResetAllHint": "Disponível apenas quando a Perspectiva de Profundidade estiver desativada e salva."
       }

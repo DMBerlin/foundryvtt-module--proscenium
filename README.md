@@ -15,7 +15,7 @@ Future updates are delivered automatically through Foundry's built-in **Update**
 ## Features
 
 - **Far & Near Depth Planes:** Configure distant (`minScale`) and foreground (`maxScale`) planes on any scene so tokens scale naturally as they move closer to or further from the viewer.
-- **Transactional Canvas Calibration Mode:** Click **Calibrate on Canvas…** in Scene Configuration (or use the Token Controls button) to drag Far/Near lines, slide 1×1 reference silhouettes horizontally along each plane, and move a free-roaming **Test Token** anywhere on the scene — with zero database writes until you **Apply** / **Save**.
+- **Transactional Canvas Calibration Mode:** Click **Calibrate on Canvas** in Scene Configuration (or use the Token Controls button) to drag Far/Near lines, slide 1×1 reference silhouettes horizontally along each plane, and move a free-roaming **Test Token** anywhere on the scene — with zero database writes until you **Apply** / **Save**.
 - **Perspective Growth Curve (`1/d`):** A single slider controls foreshortening from `0` (linear) to deep perspective, with a live halfway (`50%`) scale indicator.
 - **Hybrid Smart Scaling:**
   - **Auto (Hybrid):** Scales `width`/`height` on Gridless scenes (scaling the whole token, ring, border, and hit area) and `texture.scaleX`/`scaleY` on gridded scenes (preserving grid footprint).

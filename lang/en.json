@@ -77,7 +77,7 @@
         "Hint": "Prevent tokens placed past the Far or Near planes from scaling beyond those limits."
       },
       "Actions": {
-        "Calibrate": "Calibrate on Canvas…",
+        "Calibrate": "Calibrate on Canvas",
         "ResetAll": "Restore Base Token Sizes",
         "ResetAllHint": "Available only when Depth Perspective is disabled and saved."
       }
