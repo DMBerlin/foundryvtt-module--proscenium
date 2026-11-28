@@ -705,6 +705,33 @@ function prepareContinuation(tokenDoc, changed, options, ctx) {
 }
 
 /**
+ * Put back the unscaled geometry of a movement Proscenium rewrote, when the token it continues has since opted out
+ * or its scene was disabled: the core replays the stored waypoints verbatim (foundry.mjs
+ * TokenDocument##continueMovement), so they would otherwise apply perspective sizes to an unscaled token.
+ * @param {TokenDocument} tokenDoc
+ * @param {object} changed
+ * @param {object} options
+ * @param {ReturnType<typeof createTransformContext>} ctx
+ */
+function unscaleContinuation(tokenDoc, changed, options, ctx) {
+  const flagged = tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG);
+  if ( !flagged ) return;
+  setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, createForcedDeletion());
+  const waypoints = options.movement?.[tokenDoc.id]?.waypoints;
+  if ( (flagged.movementId !== options._movementArguments.movementId) || !Array.isArray(flagged.sizes)
+    || !Array.isArray(waypoints) ) return;
+  const src = tokenDoc._source;
+  const current = { width: src.width, height: src.height, scaleX: 1, scaleY: 1, sort: 0 };
+  const sizes = [...Array(Math.max(waypoints.length - flagged.sizes.length, 0)).fill(current), ...flagged.sizes]
+    .slice(-waypoints.length);
+  const resolved = resolveWaypoints(getSourcePlacement(tokenDoc), waypoints);
+  for ( const [i, wp] of waypoints.entries() ) {
+    const { x, y, width, height } = computeRestoreFields(ctx, resolved[i], { ...current, ...sizes[i] });
+    Object.assign(wp, { x, y, width, height });
+  }
+}
+
+/**
  * What a movement that resizes along the way needs for its reconciliation: the base in effect from each
  * waypoint on, the size the core applies there, and the segment leading to it.
  * @param {ReturnType<typeof createTransformContext>} ctx
@@ -788,13 +815,16 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   const flagChanges = changed.flags?.[MODULE_ID];
   const wasExcluded = isTokenExcluded(tokenDoc);
   const willBeExcluded = (flagChanges && ("exclude" in flagChanges)) ? flagChanges.exclude === true : wasExcluded;
+  const scene = tokenDoc.parent;
+  const config = getSceneConfig(scene);
+  if ( (willBeExcluded || !config.enabled) && options._movementArguments?.continuationId ) {
+    unscaleContinuation(tokenDoc, changed, options, createTransformContext(tokenDoc, scene, config));
+  }
   if ( willBeExcluded ) {
     if ( !wasExcluded && tokenDoc.getFlag?.(MODULE_ID, "base") ) return restoreExcludedTokenUpdate(tokenDoc, changed, options);
     return null;
   }
 
-  const scene = tokenDoc.parent;
-  const config = getSceneConfig(scene);
   if ( !config.enabled ) return null;
 
   const ctx = createTransformContext(tokenDoc, scene, config);
@@ -1000,6 +1030,12 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }
 
+  if ( !pendingIntent && (outcome.kind === "planned") && move?.id
+    && (state.ctx.scalingTarget === SCALING_MODES.DIMENSIONS) ) {
+    // Whole token mode rewrote the plan's sizes; remember the intended ones in case the plan starts unscaled
+    const sizes = state.plan?.bases.slice(-outcome.pendingCount) ?? Array(outcome.pendingCount || 1).fill(base);
+    pendingIntent = { movementId: move.id, sizes: sizes.map(({ width, height }) => ({ width, height })) };
+  }
   if ( pendingIntent ) setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, pendingIntent);
   else if ( (outcome.kind !== "vetoed") && tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG) ) {
     // A new movement replaces any plan whose resize was never started

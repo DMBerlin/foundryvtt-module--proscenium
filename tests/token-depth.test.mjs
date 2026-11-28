@@ -680,7 +680,8 @@ test("movement bookkeeping flags follow the core movement history and never reac
   // Every resize still in the core history keeps its entry, however many there are
   const ids = Array.from({ length: 25 }, (_, i) => `m${i}`);
   const doc = createMockTokenDoc(scene, { x: 450, y: 450, _movementHistory: ids.map(movementId => ({ movementId })),
-    flags: { proscenium: { base, baseHistory: ids.map(movementId => ({ movementId, width: 1, height: 1 })) } } });
+    flags: { proscenium: { base, baseHistory: ids.map(movementId => ({ movementId, width: 1, height: 1 })),
+      pendingResize: { movementId: "old-plan", sizes: [{ width: 3, height: 3 }] } } } });
   const grow = {};
   const growOptions = { movement: { [doc.id]: { waypoints: [{ x: 400, y: 400, width: 2, height: 2 }] } } };
   const growState = prepareTokenPerspectiveUpdate(doc, grow, growOptions);
@@ -702,12 +703,42 @@ test("movement bookkeeping flags follow the core movement history and never reac
   commitFlags(doc, cleared);
   assert.equal(doc.getFlag("proscenium", "baseHistory"), undefined);
   assert.deepEqual(doc.getFlag("proscenium", "base"), base);
+  assert.equal(doc.getFlag("proscenium", "pendingResize"), undefined);
 
   // A copied or prototype token keeps its base but not another token's movement bookkeeping
   const copy = createMockTokenDoc(scene, { flags: { proscenium: { base, baseHistory: [{ movementId: "m0", width: 1, height: 1 }],
     pendingResize: { movementId: "p", sizes: [{ width: 2, height: 2 }] } } } });
   handlePreCreateToken(copy, {}, {});
   assert.deepEqual(Object.keys(copy._source.flags.proscenium).sort(), ["base"]);
+});
+
+test("a Whole token plan started after the token opts out moves it at its unscaled size", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const options = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 650 }] } } };
+  const changed = {};
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  const planned = options.movement[doc.id].waypoints.map(w => ({ ...w }));
+  assert.ok(planned[0].width > 1);
+  for ( const k of ["x", "y", "width", "height"] ) delete changed[k];
+  options._movement = { [doc.id]: { id: "plan-1", pending: { waypoints: planned.map(w => ({ ...w })) } } };
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  commitFlags(doc, changed);
+
+  // Opting out where the footprint already matches the base moves nothing, so the core keeps the plan
+  doc._source.flags.proscenium.exclude = true;
+  delete doc._source.flags.proscenium.base;
+  const started = {};
+  const startOptions = { movement: { [doc.id]: { waypoints: planned.map(w => ({ ...w })) } },
+    _movementArguments: { movementId: "plan-1", continuationId: "c", planned: true } };
+  assert.equal(prepareTokenPerspectiveUpdate(doc, started, startOptions), null);
+  const [wp] = startOptions.movement[doc.id].waypoints;
+  assert.deepEqual([wp.width, wp.height], [1, 1]);
+  // The token keeps the anchor the plan was drawn to
+  assert.ok(Math.abs((wp.x + 50) - (planned[0].x + (planned[0].width * 50))) <= 1);
+  commitFlags(doc, started);
+  assert.equal(doc.getFlag("proscenium", "pendingResize"), undefined);
 });
 
 test("starting a planned resize keeps appearance edits made after planning it", () => {
