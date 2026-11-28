@@ -202,7 +202,7 @@ function getPixelSizeForDimensions(tokenDoc, width, height, gridMetrics) {
  * @param {Scene} [scene]
  * @param {ReturnType<typeof normalizeSceneConfig>} [config]
  */
-function createTransformContext(tokenDoc, scene = tokenDoc.parent, config = getSceneConfig(scene)) {
+export function createTransformContext(tokenDoc, scene = tokenDoc.parent, config = getSceneConfig(scene)) {
   const grid = getSceneGridMetrics(scene);
   return {
     scene,
@@ -220,7 +220,7 @@ function createTransformContext(tokenDoc, scene = tokenDoc.parent, config = getS
  * @param {{x: number, y: number, width: number, height: number, elevation?: number, level?: string|null}} placement
  * @param {"center"|"feet"} [anchorMode]
  */
-function computeTokenTransformAt(ctx, base, placement, anchorMode = ctx.config.anchorMode) {
+export function computeTokenTransformAt(ctx, base, placement, anchorMode = ctx.config.anchorMode) {
   const { widthPx, heightPx } = ctx.getPixelSize(placement.width, placement.height);
   const currentRect = { x: placement.x, y: placement.y, widthPx, heightPx };
   const anchor = getAnchorPoint(currentRect, anchorMode);

@@ -40,3 +40,16 @@ export const SCALE_BOUNDS = Object.freeze({
   MIN: 0.05,
   MAX: 10
 });
+
+/** Normalized Y range the calibration UI allows for Far/Near planes (may extend beyond the scene). */
+export const PLANE_Y_BOUNDS = Object.freeze({
+  MIN: -2,
+  MAX: 3
+});
+
+/** Shapes available for the optional calibration stand-in token. */
+export const STAND_IN_SHAPES = Object.freeze({
+  CIRCLE: "circle",
+  SQUARE: "square",
+  RECTANGLE: "rectangle"
+});

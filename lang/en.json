@@ -27,7 +27,9 @@
       "SaveUpdatesTokensHint": "Saving recalculates tokens on this scene.",
       "ApplyToSheet": "Apply to Scene Settings",
       "SaveDirect": "Save",
-      "Cancel": "Cancel"
+      "Cancel": "Cancel",
+      "DecreaseScale": "Decrease {label}",
+      "IncreaseScale": "Increase {label}"
     },
     "SceneConfig": {
       "TabLabel": "Proscenium",

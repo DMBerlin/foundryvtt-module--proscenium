@@ -1,30 +1,36 @@
-import { ANCHOR_MODES, CURVE_TYPES, MODULE_ID, SCALE_BOUNDS } from "./constants.mjs";
+import { CalibrationHud } from "./calibration-hud.mjs";
+import {
+  ANCHOR_MODES,
+  CURVE_TYPES,
+  MODULE_ID,
+  PLANE_Y_BOUNDS,
+  SCALE_BOUNDS,
+  SCALING_MODES,
+  STAND_IN_SHAPES
+} from "./constants.mjs";
 import {
   clampNumber,
   computeScaleAtY,
-  computeTokenPerspectiveTransform,
-  getAnchorPoint,
   normalizeSceneConfig,
   pixelYToNormalized,
   resolveDepthLinesPixels,
   resolveEffectiveScalingTarget,
   roundTo
 } from "./perspective.mjs";
-import { getBaseTokenMetrics, getSceneConfig, resolveScaleAtAnchor } from "./token-depth.mjs";
+import {
+  computeTokenTransformAt,
+  createTransformContext,
+  getBaseTokenMetrics,
+  getSceneConfig,
+  isTokenExcluded,
+  resolveScaleAtAnchor
+} from "./token-depth.mjs";
 
 const COLOR_FAR = 0x38bdf8;
 const COLOR_NEAR = 0xf59e0b;
 const COLOR_MID = 0xe2e8f0;
 const COLOR_PROBE = 0x34d399;
 const COLOR_EXTRA = 0xc084fc;
-const PLANE_Y_MIN = -2;
-const PLANE_Y_MAX = 3;
-
-const EXTRA_SHAPES = Object.freeze({
-  CIRCLE: "circle",
-  SQUARE: "square",
-  RECTANGLE: "rectangle"
-});
 
 function createCanvasText(text, style) {
   const TextClass = foundry?.canvas?.containers?.PreciseText ?? PIXI.Text;
@@ -44,7 +50,7 @@ function computeReferencePixelSize(scene, scale, scalingTarget, baseW = 1, baseH
   const sizeY = Math.max(20, Number(grid?.sizeY ?? grid?.size ?? 100));
   let w = baseW * scale;
   let h = baseH * scale;
-  if ( scalingTarget === "dimensions" && grid?.isHexagonal ) {
+  if ( scalingTarget === SCALING_MODES.DIMENSIONS && grid?.isHexagonal ) {
     if ( grid.columns ) w = (0.75 * Math.floor(w)) + (0.5 * (w % 1)) + 0.25;
     else h = (0.75 * Math.floor(h)) + (0.5 * (h % 1)) + 0.25;
   }
@@ -87,11 +93,13 @@ class DepthCalibrationSession {
   #probeX = 0.5;
   #probeY = 0.55;
   #extraEnabled = false;
-  #extraShape = EXTRA_SHAPES.RECTANGLE;
+  #extraShape = STAND_IN_SHAPES.RECTANGLE;
   #extraX = 0.62;
   #extraY = 0.55;
 
+  /** @type {CalibrationHud|null} */
   #hud = null;
+  #redrawFrame = null;
   #dragging = null;
   #saving = false;
   #sessionId = 0;
@@ -139,7 +147,7 @@ class DepthCalibrationSession {
     this.#growthEdited = false;
     this.#saving = false;
     this.#extraEnabled = false;
-    this.#extraShape = EXTRA_SHAPES.RECTANGLE;
+    this.#extraShape = STAND_IN_SHAPES.RECTANGLE;
 
     this.#resetStandInPositions();
 
@@ -186,6 +194,10 @@ class DepthCalibrationSession {
 
     this.#endDrag();
     window.removeEventListener("keydown", this.#onKeyDown, true);
+    if ( this.#redrawFrame !== null ) {
+      cancelAnimationFrame(this.#redrawFrame);
+      this.#redrawFrame = null;
+    }
     this.#clearTokenPreviews();
 
     if ( this.#container ) {
@@ -203,10 +215,8 @@ class DepthCalibrationSession {
     this.#extraRef = null;
     this.#extraEnabled = false;
 
-    if ( this.#hud ) {
-      this.#hud.remove();
-      this.#hud = null;
-    }
+    this.#hud?.destroy();
+    this.#hud = null;
 
     this.#active = false;
     this.#scene = null;
@@ -269,8 +279,7 @@ class DepthCalibrationSession {
 
     this.#saving = true;
     const sessionId = this.#sessionId;
-    const saveBtn = this.#hud?.querySelector('[data-action="confirm"]');
-    if ( saveBtn ) saveBtn.disabled = true;
+    this.#hud?.setSaving(true);
 
     try {
       const updated = await this.#scene.update(updateData);
@@ -285,7 +294,7 @@ class DepthCalibrationSession {
       if ( this.#sessionId !== sessionId || !this.#active ) return;
       ui.notifications.error(game.i18n.localize("PROSCENIUM.Notifications.SaveFailed"));
       this.#saving = false;
-      if ( saveBtn ) saveBtn.disabled = false;
+      this.#hud?.setSaving(false);
     }
   }
 
@@ -315,7 +324,7 @@ class DepthCalibrationSession {
 
     this.#tokenPreviewContainer = new PIXI.Container();
     this.#tokenPreviewContainer.zIndex = 5;
-    this.#tokenPreviewContainer.sortableChildren = true;
+    this.#tokenPreviewContainer.sortableChildren = false;
     this.#tokenPreviewContainer.eventMode = "none";
     this.#tokenPreviewContainer.interactiveChildren = false;
     this.#container.addChild(this.#tokenPreviewContainer);
@@ -443,7 +452,7 @@ class DepthCalibrationSession {
 
     if ( this.#dragging.type === "plane" ) {
       const targetY = local.y + (this.#dragging.offsetY ?? 0);
-      this.#draft[this.#dragging.key] = clampNumber(pixelYToNormalized(targetY, dims), PLANE_Y_MIN, PLANE_Y_MAX);
+      this.#draft[this.#dragging.key] = clampNumber(pixelYToNormalized(targetY, dims), PLANE_Y_BOUNDS.MIN, PLANE_Y_BOUNDS.MAX);
     } else if ( this.#dragging.type === "farRef" ) {
       const targetX = local.x + this.#dragging.offsetX;
       this.#farRefX = clampNumber((targetX - left) / width, 0, 1);
@@ -462,7 +471,7 @@ class DepthCalibrationSession {
       this.#extraY = clampNumber(pixelYToNormalized(targetY, dims), -0.5, 1.5);
     }
 
-    this.#redrawAll();
+    this.#scheduleRedraw();
   };
 
   #onPointerEnd = event => {
@@ -511,195 +520,61 @@ class DepthCalibrationSession {
   }
 
   #buildHud() {
-    const isSheetMode = Boolean(this.#ownerSheet);
-    const displayGrowth = this.#draft.curve === CURVE_TYPES.LINEAR ? 0 : this.#draft.depthStrength;
-    const growthMax = Math.max(6, Math.ceil(displayGrowth));
-    const loc = key => game.i18n.localize(key);
-
-    const hud = document.createElement("aside");
-    hud.className = "proscenium-calibration-hud";
-    hud.setAttribute("role", "dialog");
-    hud.setAttribute("aria-label", loc("PROSCENIUM.Canvas.CalibrationTitle"));
-
-    hud.innerHTML = `
-      <div class="proscenium-calibration-hud__header">
-        <span class="proscenium-calibration-hud__title">
-          <i class="fa-solid fa-layer-group" inert></i>
-          ${loc("PROSCENIUM.Canvas.CalibrationTitle")}
-        </span>
-      </div>
-      <p class="proscenium-calibration-hud__hint">${loc("PROSCENIUM.Canvas.CalibrationHint")}</p>
-      <p class="proscenium-calibration-hud__warning" data-warning hidden>${loc("PROSCENIUM.Canvas.CoincidentWarning")}</p>
-
-      <div class="proscenium-calibration-hud__grid">
-        <div class="proscenium-calibration-hud__field">
-          <label for="proscenium-hud-minScale">${loc("PROSCENIUM.Canvas.FarLabel")}</label>
-          <div class="proscenium-calibration-hud__stepper">
-            <button type="button" data-nudge="minScale" data-delta="-0.05" aria-label="-">−</button>
-            <input type="number" id="proscenium-hud-minScale" data-field="minScale" min="${SCALE_BOUNDS.MIN}" max="${SCALE_BOUNDS.MAX}" step="any" value="${this.#draft.minScale}" />
-            <button type="button" data-nudge="minScale" data-delta="0.05" aria-label="+">+</button>
-          </div>
-        </div>
-
-        <div class="proscenium-calibration-hud__field">
-          <label for="proscenium-hud-maxScale">${loc("PROSCENIUM.Canvas.NearLabel")}</label>
-          <div class="proscenium-calibration-hud__stepper">
-            <button type="button" data-nudge="maxScale" data-delta="-0.05" aria-label="-">−</button>
-            <input type="number" id="proscenium-hud-maxScale" data-field="maxScale" min="${SCALE_BOUNDS.MIN}" max="${SCALE_BOUNDS.MAX}" step="any" value="${this.#draft.maxScale}" />
-            <button type="button" data-nudge="maxScale" data-delta="0.05" aria-label="+">+</button>
-          </div>
-        </div>
-
-        <div class="proscenium-calibration-hud__field proscenium-calibration-hud__field--full">
-          <label for="proscenium-hud-growth">
-            <span>${loc("PROSCENIUM.SceneConfig.Growth.Label")}</span>
-            <span class="proscenium-calibration-hud__range-val" data-growth-val>${displayGrowth.toFixed(1)}</span>
-          </label>
-          <div class="proscenium-calibration-hud__range-row">
-            <input type="range" id="proscenium-hud-growth" data-field="depthStrength" min="0" max="${growthMax}" step="0.1" value="${displayGrowth}" />
-          </div>
-        </div>
-      </div>
-
-      <div class="proscenium-calibration-hud__extra">
-        <button type="button" data-action="toggle-extra" aria-expanded="false" aria-controls="proscenium-hud-extra-shape">
-          <i class="fa-solid fa-user-plus" data-extra-icon inert></i>
-          <span data-extra-btn-label>${loc("PROSCENIUM.Canvas.ExtraTokenAdd")}</span>
-        </button>
-        <select id="proscenium-hud-extra-shape" data-extra-shape aria-label="${loc("PROSCENIUM.Canvas.ExtraTokenShapeAria")}" hidden>
-          <option value="${EXTRA_SHAPES.CIRCLE}">${loc("PROSCENIUM.Canvas.ExtraShapes.Circle")}</option>
-          <option value="${EXTRA_SHAPES.SQUARE}">${loc("PROSCENIUM.Canvas.ExtraShapes.Square")}</option>
-          <option value="${EXTRA_SHAPES.RECTANGLE}" selected>${loc("PROSCENIUM.Canvas.ExtraShapes.Rectangle")}</option>
-        </select>
-      </div>
-
-      <details class="proscenium-calibration-hud__exact">
-        <summary>${loc("PROSCENIUM.Canvas.ExactYToggle")}</summary>
-        <div class="proscenium-calibration-hud__grid">
-          <div class="proscenium-calibration-hud__field">
-            <label for="proscenium-hud-horizonY">${loc("PROSCENIUM.SceneConfig.PlanesY.Far")}</label>
-            <input type="number" id="proscenium-hud-horizonY" data-field="horizonY" min="${PLANE_Y_MIN}" max="${PLANE_Y_MAX}" step="any" value="${this.#draft.horizonY}" />
-          </div>
-          <div class="proscenium-calibration-hud__field">
-            <label for="proscenium-hud-foregroundY">${loc("PROSCENIUM.SceneConfig.PlanesY.Near")}</label>
-            <input type="number" id="proscenium-hud-foregroundY" data-field="foregroundY" min="${PLANE_Y_MIN}" max="${PLANE_Y_MAX}" step="any" value="${this.#draft.foregroundY}" />
-          </div>
-        </div>
-      </details>
-
-      <div class="proscenium-calibration-hud__actions">
-        <button type="button" data-action="center-standins" data-tooltip="${loc("PROSCENIUM.Canvas.ResetStandIns")}" aria-label="${loc("PROSCENIUM.Canvas.ResetStandIns")}">
-          <i class="fa-solid fa-crosshairs" inert></i>
-        </button>
-        <button type="button" data-action="cancel">${loc("PROSCENIUM.Canvas.Cancel")}</button>
-        <button type="button" class="primary" data-action="confirm">
-          <i class="fa-solid fa-check" inert></i>
-          <span>${loc(isSheetMode ? "PROSCENIUM.Canvas.ApplyToSheet" : "PROSCENIUM.Canvas.SaveDirect")}</span>
-        </button>
-      </div>
-      ${isSheetMode ? "" : `<p class="proscenium-calibration-hud__note">${loc("PROSCENIUM.Canvas.SaveUpdatesTokensHint")}</p>`}
-    `;
-
-    // Prevent clicks inside HUD from bubbling to canvas
-    hud.addEventListener("pointerdown", e => e.stopPropagation());
-
-    // Bind numeric & range inputs
-    hud.addEventListener("input", event => {
-      const input = event.target;
-      const field = input?.dataset?.field;
-      if ( !field || !this.#draft ) return;
-      if ( input.value === "" ) return;
-      const num = Number(input.value);
-      if ( !Number.isFinite(num) ) return;
-
-      if ( field === "minScale" || field === "maxScale" ) {
-        this.#draft[field] = roundTo(clampNumber(num, SCALE_BOUNDS.MIN, SCALE_BOUNDS.MAX), 2);
-      } else if ( field === "depthStrength" ) {
-        this.#draft.depthStrength = roundTo(clampNumber(num, 0, 20), 2);
-        this.#draft.curve = this.#draft.depthStrength <= 0 ? CURVE_TYPES.LINEAR : CURVE_TYPES.PERSPECTIVE;
-        this.#growthEdited = true;
-      } else if ( field === "horizonY" || field === "foregroundY" ) {
-        this.#draft[field] = roundTo(clampNumber(num, PLANE_Y_MIN, PLANE_Y_MAX), 4);
-      }
-      this.#redrawAll();
-    });
-
-    // Bind extra token shape selector
-    hud.querySelector("select[data-extra-shape]")?.addEventListener("change", event => {
-      const val = event.target.value;
-      if ( Object.values(EXTRA_SHAPES).includes(val) ) {
-        this.#extraShape = val;
-        this.#redrawAll();
-      }
-    });
-
-    // Bind +/- scale nudge & action buttons
-    hud.addEventListener("click", event => {
-      const nudgeBtn = event.target.closest("button[data-nudge]");
-      if ( nudgeBtn && this.#draft ) {
-        const field = nudgeBtn.dataset.nudge;
-        const delta = Number(nudgeBtn.dataset.delta);
-        this.#draft[field] = roundTo(clampNumber((this.#draft[field] ?? 1) + delta, SCALE_BOUNDS.MIN, SCALE_BOUNDS.MAX), 2);
-        this.#redrawAll();
-        return;
-      }
-
-      const actionBtn = event.target.closest("button[data-action]");
-      if ( !actionBtn ) return;
-      if ( actionBtn.dataset.action === "toggle-extra" ) {
+    this.#hud = new CalibrationHud({
+      onField: (field, value) => this.#setDraftField(field, value),
+      onNudge: (field, delta) => {
+        if ( !this.#draft ) return;
+        this.#setDraftField(field, (this.#draft[field] ?? 1) + delta);
+      },
+      onToggleExtra: () => {
         this.#extraEnabled = !this.#extraEnabled;
         if ( !this.#extraEnabled && this.#dragging?.type === "extra" ) this.#endDrag();
-        this.#redrawAll();
-      } else if ( actionBtn.dataset.action === "center-standins" ) {
+        this.#scheduleRedraw();
+      },
+      onExtraShape: shape => {
+        this.#extraShape = shape;
+        this.#scheduleRedraw();
+      },
+      onResetStandIns: () => {
         this.#resetStandInPositions();
-        this.#redrawAll();
-      } else if ( actionBtn.dataset.action === "cancel" ) {
-        this.close({ restoreSheet: true });
-      } else if ( actionBtn.dataset.action === "confirm" ) {
-        this.#confirm();
-      }
+        this.#scheduleRedraw();
+      },
+      onCancel: () => this.close({ restoreSheet: true }),
+      onConfirm: () => this.#confirm()
     });
-
-    document.body.appendChild(hud);
-    this.#hud = hud;
+    this.#hud.render({ draft: this.#draft, isSheetMode: Boolean(this.#ownerSheet) });
   }
 
-  #syncHudInputs(planesAveraged) {
-    if ( !this.#hud || !this.#draft ) return;
-    const setVal = (field, value) => {
-      const el = this.#hud.querySelector(`[data-field="${field}"]`);
-      if ( el && document.activeElement !== el ) el.value = String(value);
-    };
-    const displayGrowth = this.#draft.curve === CURVE_TYPES.LINEAR ? 0 : this.#draft.depthStrength;
-    setVal("minScale", this.#draft.minScale);
-    setVal("maxScale", this.#draft.maxScale);
-    setVal("depthStrength", displayGrowth);
-    setVal("horizonY", this.#draft.horizonY);
-    setVal("foregroundY", this.#draft.foregroundY);
-
-    const growthReadout = this.#hud.querySelector("[data-growth-val]");
-    if ( growthReadout ) growthReadout.textContent = displayGrowth.toFixed(1);
-
-    const warning = this.#hud.querySelector("[data-warning]");
-    if ( warning ) warning.hidden = !planesAveraged;
-
-    const extraBtn = this.#hud.querySelector('button[data-action="toggle-extra"]');
-    const extraLabel = this.#hud.querySelector("[data-extra-btn-label]");
-    const extraIcon = this.#hud.querySelector("[data-extra-icon]");
-    const extraSelect = this.#hud.querySelector("select[data-extra-shape]");
-    if ( extraBtn ) extraBtn.setAttribute("aria-expanded", String(this.#extraEnabled));
-    if ( extraLabel ) {
-      extraLabel.textContent = game.i18n.localize(
-        this.#extraEnabled ? "PROSCENIUM.Canvas.ExtraTokenRemove" : "PROSCENIUM.Canvas.ExtraTokenAdd"
-      );
+  /**
+   * Clamp and store a HUD-edited calibration field in the draft.
+   * @param {string} field
+   * @param {number} value
+   */
+  #setDraftField(field, value) {
+    if ( !this.#draft || !Number.isFinite(value) ) return;
+    if ( field === "minScale" || field === "maxScale" ) {
+      this.#draft[field] = roundTo(clampNumber(value, SCALE_BOUNDS.MIN, SCALE_BOUNDS.MAX), 2);
+    } else if ( field === "depthStrength" ) {
+      this.#draft.depthStrength = roundTo(clampNumber(value, 0, 20), 2);
+      this.#draft.curve = this.#draft.depthStrength <= 0 ? CURVE_TYPES.LINEAR : CURVE_TYPES.PERSPECTIVE;
+      this.#growthEdited = true;
+    } else if ( field === "horizonY" || field === "foregroundY" ) {
+      this.#draft[field] = roundTo(clampNumber(value, PLANE_Y_BOUNDS.MIN, PLANE_Y_BOUNDS.MAX), 4);
+    } else {
+      return;
     }
-    if ( extraIcon ) {
-      extraIcon.className = this.#extraEnabled ? "fa-solid fa-user-minus" : "fa-solid fa-user-plus";
-    }
-    if ( extraSelect ) {
-      extraSelect.hidden = !this.#extraEnabled;
-      extraSelect.value = this.#extraShape;
-    }
+    this.#scheduleRedraw();
+  }
+
+  /**
+   * Coalesce redraw requests (pointer moves, HUD input) into at most one redraw per animation frame.
+   */
+  #scheduleRedraw() {
+    if ( this.#redrawFrame !== null ) return;
+    this.#redrawFrame = requestAnimationFrame(() => {
+      this.#redrawFrame = null;
+      this.#redrawAll();
+    });
   }
 
   #redrawAll() {
@@ -714,7 +589,12 @@ class DepthCalibrationSession {
     const { horizonPx, foregroundPx, sceneTop, sceneHeight } = resolveDepthLinesPixels(this.#draft, dims);
     const bandHeight = Math.abs(foregroundPx - horizonPx);
     const planesAveraged = bandHeight < 1;
-    this.#syncHudInputs(planesAveraged);
+    this.#hud?.sync({
+      draft: this.#draft,
+      planesAveraged,
+      extraEnabled: this.#extraEnabled,
+      extraShape: this.#extraShape
+    });
 
     const left = dims.sceneX ?? 0;
     const width = dims.sceneWidth ?? dims.width;
@@ -820,7 +700,7 @@ class DepthCalibrationSession {
           canvas.level?.id ?? null,
           this.#draft
         );
-        const baseH = this.#extraShape === EXTRA_SHAPES.RECTANGLE ? 2 : 1;
+        const baseH = this.#extraShape === STAND_IN_SHAPES.RECTANGLE ? 2 : 1;
         const extraSize = computeReferencePixelSize(this.#scene, extraResolved.scale, scalingTarget, 1, baseH);
         const extraTitle = game.i18n.localize("PROSCENIUM.Canvas.ExtraTokenLabel");
         const extraZoneTag = extraResolved.zone ? ` [${game.i18n.localize("PROSCENIUM.Canvas.ProbeZoneTag")}]` : "";
@@ -866,49 +746,26 @@ class DepthCalibrationSession {
     const placeables = canvas?.tokens?.placeables;
     if ( !Array.isArray(placeables) || !this.#scene || !this.#draft ) return;
 
-    const gridSize = {
-      sizeX: Math.max(1, Number(this.#scene.grid?.sizeX ?? this.#scene.grid?.size ?? 100)),
-      sizeY: Math.max(1, Number(this.#scene.grid?.sizeY ?? this.#scene.grid?.size ?? 100))
-    };
     const seenIds = new Set();
 
     for ( const token of placeables ) {
       if ( !token || token.isPreview || token.destroyed || !token.document || !token.mesh?.texture ) continue;
       if ( !token.visible ) continue;
       const doc = token.document;
+      if ( isTokenExcluded(doc) ) continue;
       const src = doc._source;
       seenIds.add(doc.id);
 
-      const base = getBaseTokenMetrics(doc);
-      const getPixelSize = (w, h) => typeof doc.getSize === "function"
-        ? { widthPx: doc.getSize({ width: w, height: h }).width, heightPx: doc.getSize({ width: w, height: h }).height }
-        : { widthPx: w * gridSize.sizeX, heightPx: h * gridSize.sizeY };
-
-      const { widthPx, heightPx } = getPixelSize(src.width, src.height);
-      const currentRect = { x: src.x, y: src.y, widthPx, heightPx };
-      const anchor = getAnchorPoint(currentRect, this.#draft.anchorMode);
-      const { scale, sortOffset, inverted } = resolveScaleAtAnchor(
-        this.#scene,
-        anchor,
-        src.elevation ?? 0,
-        src.level ?? null,
-        this.#draft
-      );
-
-      const transform = computeTokenPerspectiveTransform({
-        base,
-        currentRect,
-        gridSize,
-        getPixelSize,
-        targetScale: scale,
-        scalingTarget,
-        anchorMode: this.#draft.anchorMode,
-        autoSort: this.#draft.autoSort,
-        invertSort: inverted,
-        sortOffset
+      const ctx = createTransformContext(doc, this.#scene, this.#draft);
+      const transform = computeTokenTransformAt(ctx, getBaseTokenMetrics(doc), {
+        x: src.x,
+        y: src.y,
+        width: src.width,
+        height: src.height,
+        elevation: src.elevation ?? 0,
+        level: src.level ?? null
       });
-
-      const targetSize = getPixelSize(transform.width, transform.height);
+      const targetSize = ctx.getPixelSize(transform.width, transform.height);
       const centerX = transform.x + (targetSize.widthPx / 2);
       const centerY = transform.y + (targetSize.heightPx / 2);
 
@@ -932,6 +789,7 @@ class DepthCalibrationSession {
       sprite.alpha = (src.hidden ? 0.5 : 1) * (src.alpha ?? 1);
       sprite.tint = token.mesh.tint ?? 0xffffff;
       sprite.zIndex = transform.sort;
+      sprite.prosceniumElevation = Number(src.elevation ?? 0);
 
       // Temporarily hide the unscaled original mesh without touching mesh.visible or document fields
       if ( token.mesh.renderable ) {
@@ -947,6 +805,11 @@ class DepthCalibrationSession {
         this.#tokenPreviewSprites.delete(id);
       }
     }
+
+    // Mirror the token layer: higher elevation always draws above, then perspective sort decides
+    this.#tokenPreviewContainer.children.sort((a, b) => {
+      return ((a.prosceniumElevation ?? 0) - (b.prosceniumElevation ?? 0)) || (a.zIndex - b.zIndex);
+    });
   }
 
   /**
@@ -981,7 +844,7 @@ class DepthCalibrationSession {
     // Reference bounding frame according to shape
     g.beginFill(color, 0.18);
     g.lineStyle(2 * uiScale, color, 0.9);
-    if ( shape === EXTRA_SHAPES.CIRCLE ) {
+    if ( shape === STAND_IN_SHAPES.CIRCLE ) {
       const radius = Math.min(w, h) / 2;
       const circleCenterY = isFeet ? -radius : centerY;
       g.drawCircle(0, circleCenterY, radius);
@@ -991,12 +854,12 @@ class DepthCalibrationSession {
     g.endFill();
 
     // Standing figure silhouette inside frame
-    const headR = Math.min(w, h) * (shape === EXTRA_SHAPES.RECTANGLE ? 0.18 : 0.16);
-    const headY = shape === EXTRA_SHAPES.RECTANGLE ? topY + (h * 0.2) : centerY - (h * 0.22);
+    const headR = Math.min(w, h) * (shape === STAND_IN_SHAPES.RECTANGLE ? 0.18 : 0.16);
+    const headY = shape === STAND_IN_SHAPES.RECTANGLE ? topY + (h * 0.2) : centerY - (h * 0.22);
     g.beginFill(color, 0.65);
     g.lineStyle(0);
     g.drawCircle(0, headY, headR);
-    if ( shape === EXTRA_SHAPES.RECTANGLE ) {
+    if ( shape === STAND_IN_SHAPES.RECTANGLE ) {
       // Full-body torso + legs proportions for tall 1x2 standee
       const torsoTop = headY + headR + (h * 0.02);
       g.drawRoundedRect(-(w * 0.24), torsoTop, w * 0.48, h * 0.34, headR * 0.5);
