@@ -1,4 +1,4 @@
-import { CURVE_TYPES, MODULE_ID, SCALE_BOUNDS } from "./constants.mjs";
+import { ANCHOR_MODES, CURVE_TYPES, MODULE_ID, SCALE_BOUNDS } from "./constants.mjs";
 import {
   clampNumber,
   computeScaleAtY,
@@ -7,11 +7,12 @@ import {
   resolveDepthLinesPixels,
   roundTo
 } from "./perspective.mjs";
-import { getSceneConfig } from "./token-depth.mjs";
+import { getSceneConfig, resolveScaleAtAnchor } from "./token-depth.mjs";
 
 const COLOR_FAR = 0x38bdf8;
 const COLOR_NEAR = 0xf59e0b;
 const COLOR_MID = 0xe2e8f0;
+const COLOR_PROBE = 0x34d399;
 
 function createCanvasText(text, style) {
   const TextClass = foundry?.canvas?.containers?.PreciseText ?? PIXI.Text;
@@ -23,6 +24,11 @@ function createCanvasText(text, style) {
  * Edits a local draft with zero DB writes until the GM clicks Apply (SceneConfig handoff)
  * or Save (direct Scene Controls mode). Cancels cleanly on Cancel, Esc, sheet close,
  * tool switch, or canvas teardown.
+ *
+ * Includes:
+ * - Vertically draggable Far & Near plane lines
+ * - Horizontally slidable 1x1 reference tokens locked onto the Far & Near lines
+ * - A 3rd free-roaming Test Token that scales live anywhere on the scene (including Depth Zones)
  */
 class DepthCalibrationSession {
   #active = false;
@@ -38,8 +44,15 @@ class DepthCalibrationSession {
   #farHandle = null;
   #nearHandle = null;
   #midLabel = null;
-  #farRefLabel = null;
-  #nearRefLabel = null;
+  #farRef = null;
+  #nearRef = null;
+  #probeRef = null;
+
+  // Normalized positions for the interactive calibration stand-ins (never persisted)
+  #farRefX = 0.25;
+  #nearRefX = 0.75;
+  #probeX = 0.5;
+  #probeY = 0.55;
 
   #hud = null;
   #dragging = null;
@@ -84,6 +97,12 @@ class DepthCalibrationSession {
     this.#growthEdited = false;
     this.#saving = false;
 
+    // Position initial stand-ins nicely spaced across the scene
+    this.#farRefX = 0.25;
+    this.#nearRefX = 0.75;
+    this.#probeX = 0.5;
+    this.#probeY = (baseCfg.horizonY + baseCfg.foregroundY) / 2;
+
     if ( this.#ownerSheet && typeof this.#ownerSheet.minimize === "function" ) {
       this.#ownerSheet.minimize();
     }
@@ -123,8 +142,9 @@ class DepthCalibrationSession {
     this.#farHandle = null;
     this.#nearHandle = null;
     this.#midLabel = null;
-    this.#farRefLabel = null;
-    this.#nearRefLabel = null;
+    this.#farRef = null;
+    this.#nearRef = null;
+    this.#probeRef = null;
 
     if ( this.#hud ) {
       this.#hud.remove();
@@ -229,10 +249,6 @@ class DepthCalibrationSession {
     this.#graphics.zIndex = 0;
     this.#container.addChild(this.#graphics);
 
-    this.#farHandle = this.#createHandle("horizonY", COLOR_FAR);
-    this.#nearHandle = this.#createHandle("foregroundY", COLOR_NEAR);
-    this.#container.addChild(this.#farHandle, this.#nearHandle);
-
     this.#midLabel = createCanvasText("", {
       fontFamily: "Signika, sans-serif",
       fontSize: 13,
@@ -244,28 +260,61 @@ class DepthCalibrationSession {
     this.#midLabel.anchor.set(0, 0.5);
     this.#midLabel.zIndex = 10;
 
-    this.#farRefLabel = createCanvasText("", {
-      fontFamily: "Signika, sans-serif",
-      fontSize: 12,
-      fill: 0xbae6fd,
-      stroke: 0x0f172a,
-      strokeThickness: 3
-    });
-    this.#farRefLabel.anchor.set(0.5, 0);
-    this.#farRefLabel.zIndex = 10;
+    // Interactive reference tokens: Far & Near slide horizontally on their lines; Probe moves freely
+    this.#farRef = this.#createStandInToken("farRef", COLOR_FAR, 0xbae6fd, "ew-resize", 15);
+    this.#nearRef = this.#createStandInToken("nearRef", COLOR_NEAR, 0xfde68a, "ew-resize", 16);
+    this.#probeRef = this.#createStandInToken("probe", COLOR_PROBE, 0xa7f3d0, "grab", 18);
 
-    this.#nearRefLabel = createCanvasText("", {
-      fontFamily: "Signika, sans-serif",
-      fontSize: 12,
-      fill: 0xfde68a,
-      stroke: 0x0f172a,
-      strokeThickness: 3
-    });
-    this.#nearRefLabel.anchor.set(0.5, 0);
-    this.#nearRefLabel.zIndex = 10;
+    this.#farHandle = this.#createHandle("horizonY", COLOR_FAR);
+    this.#nearHandle = this.#createHandle("foregroundY", COLOR_NEAR);
 
-    this.#container.addChild(this.#midLabel, this.#farRefLabel, this.#nearRefLabel);
+    this.#container.addChild(
+      this.#midLabel,
+      this.#farRef,
+      this.#nearRef,
+      this.#probeRef,
+      this.#farHandle,
+      this.#nearHandle
+    );
     parent.addChild(this.#container);
+  }
+
+  #createStandInToken(kind, color, labelColor, cursor, zIndex) {
+    const token = new PIXI.Container();
+    token.eventMode = "static";
+    token.cursor = cursor;
+    token.zIndex = zIndex;
+
+    const graphic = new PIXI.Graphics();
+    const label = createCanvasText("", {
+      fontFamily: "Signika, sans-serif",
+      fontSize: 12,
+      fontWeight: "600",
+      fill: labelColor,
+      stroke: 0x0f172a,
+      strokeThickness: 3
+    });
+    label.anchor.set(0.5, 0);
+
+    token.addChild(graphic, label);
+    token._graphic = graphic;
+    token._label = label;
+    token._color = color;
+    token._defaultCursor = cursor;
+
+    token.on("pointerdown", event => {
+      event.stopPropagation();
+      const local = event.getLocalPosition(this.#container);
+      this.#dragging = {
+        type: kind,
+        offsetX: token.position.x - local.x,
+        offsetY: token.position.y - local.y
+      };
+      if ( kind === "probe" ) token.cursor = "grabbing";
+      this.#attachStageDragListeners();
+    });
+
+    return token;
   }
 
   #createHandle(key, color) {
@@ -290,24 +339,41 @@ class DepthCalibrationSession {
 
     handle.addChild(pill, text);
     handle._label = text;
-    handle.on("pointerdown", event => this.#onDragStart(key, event));
+    handle.on("pointerdown", event => {
+      event.stopPropagation();
+      this.#dragging = { type: "plane", key };
+      this.#attachStageDragListeners();
+    });
     return handle;
-  }
-
-  #onDragStart(key, event) {
-    event.stopPropagation();
-    this.#dragging = key;
-    this.#attachStageDragListeners();
   }
 
   #onPointerMove = event => {
     if ( !this.#dragging || !this.#active || !this.#draft || !canvas?.ready ) return;
     const local = event.getLocalPosition(this.#container);
-    this.#draft[this.#dragging] = pixelYToNormalized(local.y, canvas.dimensions);
+    const dims = canvas.dimensions;
+    const left = dims.sceneX ?? 0;
+    const width = Math.max(1, dims.sceneWidth ?? dims.width);
+
+    if ( this.#dragging.type === "plane" ) {
+      this.#draft[this.#dragging.key] = pixelYToNormalized(local.y, dims);
+    } else if ( this.#dragging.type === "farRef" ) {
+      const targetX = local.x + this.#dragging.offsetX;
+      this.#farRefX = clampNumber((targetX - left) / width, 0, 1);
+    } else if ( this.#dragging.type === "nearRef" ) {
+      const targetX = local.x + this.#dragging.offsetX;
+      this.#nearRefX = clampNumber((targetX - left) / width, 0, 1);
+    } else if ( this.#dragging.type === "probe" ) {
+      const targetX = local.x + this.#dragging.offsetX;
+      const targetY = local.y + this.#dragging.offsetY;
+      this.#probeX = clampNumber((targetX - left) / width, -0.25, 1.25);
+      this.#probeY = clampNumber(pixelYToNormalized(targetY, dims), -0.5, 1.5);
+    }
+
     this.#redrawAll();
   };
 
   #onPointerUp = () => {
+    if ( this.#probeRef ) this.#probeRef.cursor = this.#probeRef._defaultCursor;
     this.#dragging = null;
     this.#detachStageDragListeners();
   };
@@ -477,7 +543,7 @@ class DepthCalibrationSession {
     const gridW = Math.max(20, Number(this.#scene?.grid?.sizeX ?? this.#scene?.grid?.size ?? 100));
     const gridH = Math.max(20, Number(this.#scene?.grid?.sizeY ?? this.#scene?.grid?.size ?? 100));
 
-    const { horizonPx, foregroundPx } = resolveDepthLinesPixels(this.#draft, dims);
+    const { horizonPx, foregroundPx, sceneTop, sceneHeight } = resolveDepthLinesPixels(this.#draft, dims);
     const left = dims.sceneX ?? 0;
     const width = dims.sceneWidth ?? dims.width;
     const right = left + width;
@@ -514,26 +580,56 @@ class DepthCalibrationSession {
     this.#drawDashedLine(g, left, horizonPx, right, horizonPx, COLOR_FAR, 0.95, 3 * uiScale, 18 * uiScale, 10 * uiScale);
     this.#drawDashedLine(g, left, foregroundPx, right, foregroundPx, COLOR_NEAR, 0.95, 3 * uiScale, 18 * uiScale, 10 * uiScale);
 
-    // 1x1 Artwork reference silhouettes on Far and Near planes
+    // 1. Far & Near slidable 1x1 reference tokens (locked vertically to their plane)
     const farDisplayScale = computeScaleAtY(horizonPx, this.#draft, dims).scale;
     const nearDisplayScale = computeScaleAtY(foregroundPx, this.#draft, dims).scale;
-    const refOffset = Math.min(width * 0.28, 280 * uiScale);
-    const farRefX = centerX - refOffset;
-    const nearRefX = centerX + refOffset;
-
-    this.#drawReferenceSilhouette(g, farRefX, horizonPx, gridW * farDisplayScale, gridH * farDisplayScale, COLOR_FAR, uiScale);
-    this.#drawReferenceSilhouette(g, nearRefX, foregroundPx, gridW * nearDisplayScale, gridH * nearDisplayScale, COLOR_NEAR, uiScale);
-
+    const farRefPxX = left + (this.#farRefX * width);
+    const nearRefPxX = left + (this.#nearRefX * width);
     const refCaption = game.i18n.localize("PROSCENIUM.Canvas.RefCaption");
-    this.#farRefLabel.text = `${refCaption} (${farDisplayScale.toFixed(2)}×)`;
-    this.#farRefLabel.style.fontSize = Math.round(11 * uiScale);
-    this.#farRefLabel.position.set(farRefX, horizonPx + ((gridH * farDisplayScale) / 2) + (4 * uiScale));
 
-    this.#nearRefLabel.text = `${refCaption} (${nearDisplayScale.toFixed(2)}×)`;
-    this.#nearRefLabel.style.fontSize = Math.round(11 * uiScale);
-    this.#nearRefLabel.position.set(nearRefX, foregroundPx + ((gridH * nearDisplayScale) / 2) + (4 * uiScale));
+    this.#updateStandInToken(
+      this.#farRef,
+      farRefPxX,
+      horizonPx,
+      gridW * farDisplayScale,
+      gridH * farDisplayScale,
+      `${refCaption} (${farDisplayScale.toFixed(2)}×)`,
+      uiScale
+    );
 
-    // Separate grab handles horizontally if planes overlap closely
+    this.#updateStandInToken(
+      this.#nearRef,
+      nearRefPxX,
+      foregroundPx,
+      gridW * nearDisplayScale,
+      gridH * nearDisplayScale,
+      `${refCaption} (${nearDisplayScale.toFixed(2)}×)`,
+      uiScale
+    );
+
+    // 2. 3rd free-roaming Test Token (scales live anywhere on canvas, including Depth Zones)
+    const probePxX = left + (this.#probeX * width);
+    const probePxY = sceneTop + (this.#probeY * sceneHeight);
+    const probeResolved = resolveScaleAtAnchor(
+      this.#scene,
+      { x: probePxX, y: probePxY },
+      0,
+      canvas.level?.id ?? null,
+      this.#draft
+    );
+    const probeTitle = game.i18n.localize("PROSCENIUM.Canvas.ProbeLabel");
+    const zoneTag = probeResolved.zone ? ` [${game.i18n.localize("PROSCENIUM.Canvas.ProbeZoneTag")}]` : "";
+    this.#updateStandInToken(
+      this.#probeRef,
+      probePxX,
+      probePxY,
+      gridW * probeResolved.scale,
+      gridH * probeResolved.scale,
+      `${probeTitle} — ${probeResolved.scale.toFixed(2)}×${zoneTag}`,
+      uiScale
+    );
+
+    // Separate plane grab handles horizontally if planes overlap closely
     const handleOffset = coincident ? (135 * uiScale) : 0;
     const farText = game.i18n.localize("PROSCENIUM.Canvas.FarLabel");
     const nearText = game.i18n.localize("PROSCENIUM.Canvas.NearLabel");
@@ -547,24 +643,48 @@ class DepthCalibrationSession {
     this.#nearHandle._label.text = `${nearText} — ${nearDisplayScale.toFixed(2)}×`;
   }
 
-  #drawReferenceSilhouette(graphics, cx, cy, w, h, color, uiScale) {
+  #updateStandInToken(token, x, y, w, h, labelText, uiScale) {
+    if ( !token ) return;
+    const isFeet = this.#draft?.anchorMode === ANCHOR_MODES.FEET;
+    const topY = isFeet ? -h : -(h / 2);
+    const centerY = topY + (h / 2);
     const halfW = w / 2;
-    const halfH = h / 2;
+    const color = token._color;
 
-    // 1x1 Reference bounding frame (centered on plane)
-    graphics.beginFill(color, 0.14);
-    graphics.lineStyle(2 * uiScale, color, 0.85);
-    graphics.drawRoundedRect(cx - halfW, cy - halfH, w, h, Math.min(w, h) * 0.12);
-    graphics.endFill();
+    token.position.set(x, y);
 
-    // Simple standing figure silhouette inside the reference frame
+    const g = token._graphic;
+    g.clear();
+
+    // 1x1 Reference bounding frame
+    g.beginFill(color, 0.18);
+    g.lineStyle(2 * uiScale, color, 0.9);
+    g.drawRoundedRect(-halfW, topY, w, h, Math.min(w, h) * 0.12);
+    g.endFill();
+
+    // Standing figure silhouette inside frame
     const headR = Math.min(w, h) * 0.16;
-    const headY = cy - (h * 0.22);
-    graphics.beginFill(color, 0.55);
-    graphics.lineStyle(0);
-    graphics.drawCircle(cx, headY, headR);
-    graphics.drawRoundedRect(cx - (w * 0.22), headY + headR + (h * 0.04), w * 0.44, h * 0.42, headR * 0.7);
-    graphics.endFill();
+    const headY = centerY - (h * 0.22);
+    g.beginFill(color, 0.65);
+    g.lineStyle(0);
+    g.drawCircle(0, headY, headR);
+    g.drawRoundedRect(-(w * 0.22), headY + headR + (h * 0.04), w * 0.44, h * 0.42, headR * 0.7);
+    g.endFill();
+
+    // Small anchor dot right on the sampling point (0, 0)
+    g.beginFill(0xffffff, 0.95);
+    g.drawCircle(0, 0, Math.max(3, 3.5 * uiScale));
+    g.endFill();
+
+    // Ensure comfortable grab hitArea even when scaled very small
+    const hitW = Math.max(w, 40 * uiScale);
+    const hitH = Math.max(h, 40 * uiScale);
+    const hitTop = isFeet ? -hitH : -(hitH / 2);
+    token.hitArea = new PIXI.Rectangle(-(hitW / 2), hitTop, hitW, hitH);
+
+    token._label.text = labelText;
+    token._label.style.fontSize = Math.round(11 * uiScale);
+    token._label.position.set(0, (isFeet ? 0 : (h / 2)) + (5 * uiScale));
   }
 
   #drawDashedLine(graphics, x1, y1, x2, y2, color, alpha, thickness, dash, gap) {
