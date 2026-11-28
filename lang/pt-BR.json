@@ -89,6 +89,7 @@
       "SavedCalibration": "Calibração de profundidade do Proscenium salva.",
       "SaveFailed": "Falha ao salvar a calibração de profundidade do Proscenium.",
       "SyncFailed": "O Proscenium não conseguiu atualizar a perspectiva dos tokens nesta cena. Veja o console (F12) para detalhes.",
+      "ResetPending": "{count} token(s) ainda mantêm um tamanho salvo porque a restauração foi bloqueada. Remova o bloqueio e tente de novo.",
       "RestoreVetoed": "O Proscenium não conseguiu restaurar o tamanho original de {name} porque o movimento foi bloqueado. O tamanho salvo foi mantido para que você possa tentar de novo."
     },
     "DepthZone": {

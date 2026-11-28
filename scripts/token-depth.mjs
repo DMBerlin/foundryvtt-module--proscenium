@@ -994,9 +994,10 @@ export async function recalculateSceneTokens(scene, { duration = 200, configOver
 
 /**
  * Restore all tokens on a Scene back to their saved base dimensions, texture scale, and sort order.
+ * Tokens whose restore the core vetoes keep their stored base and can be retried.
  * @param {Scene} scene
  * @param {{duration?: number}} [options]
- * @returns {Promise<number>} Number of restored tokens
+ * @returns {Promise<number>} Number of tokens whose stored base was actually released
  */
 export async function resetSceneTokens(scene, { duration = 200 } = {}) {
   if ( !scene || !game.user?.isGM ) return 0;
@@ -1031,5 +1032,6 @@ export async function resetSceneTokens(scene, { duration = 200 } = {}) {
     updates.push(entryUpdate);
   }
 
-  return commitSceneTokenUpdates(scene, updates, duration, { movement, prosceniumRestore: true });
+  await commitSceneTokenUpdates(scene, updates, duration, { movement, prosceniumRestore: true });
+  return updates.filter(({ _id }) => !scene.tokens.get(_id)?.getFlag?.(MODULE_ID, "base")).length;
 }

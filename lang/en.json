@@ -89,6 +89,7 @@
       "SavedCalibration": "Proscenium depth calibration saved.",
       "SaveFailed": "Failed to save Proscenium depth calibration.",
       "SyncFailed": "Proscenium could not update token perspective on this scene. See the console (F12) for details.",
+      "ResetPending": "{count} token(s) still keep a saved size because their restore was blocked. Clear the obstruction and try again.",
       "RestoreVetoed": "Proscenium could not restore the original size of {name} because the move was blocked. Its saved size was kept, so you can try again."
     },
     "DepthZone": {

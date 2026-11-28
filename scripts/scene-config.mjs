@@ -189,7 +189,11 @@ export async function injectSceneConfigSection(app, element) {
     try {
       const count = await resetSceneTokens(app.document);
       ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.ResetCount", { count }));
-      resetRow?.remove();
+      const pending = app.document.tokens.filter(t => t.getFlag(MODULE_ID, "base")).length;
+      if ( pending ) {
+        ui.notifications.warn(game.i18n.format("PROSCENIUM.Notifications.ResetPending", { count: pending }));
+        btn.disabled = false;
+      } else resetRow?.remove();
     } catch(err) {
       console.error(`${MODULE_ID} | Failed to reset token sizes:`, err);
       btn.disabled = false;
