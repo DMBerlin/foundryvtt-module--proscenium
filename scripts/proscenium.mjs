@@ -2,11 +2,13 @@ import { MODULE_ID } from "./constants.mjs";
 import { depthCalibration } from "./depth-guides.mjs";
 import { DepthZoneRegionBehaviorType, syncDepthZoneConfigFields } from "./depth-zone-behavior.mjs";
 import { handleCloseSceneConfig, injectSceneConfigSection, SCENE_DEPTH_TEMPLATE } from "./scene-config.mjs";
+import { injectTokenConfigOptOut } from "./token-config.mjs";
 import {
   applyPreviewPerspective,
   getSceneConfig,
   handlePasteTokenData,
   handlePreCreateToken,
+  isTokenExcluded,
   prepareTokenPerspectiveUpdate,
   recalculateSceneTokens,
   reconcileTokenPerspectiveUpdate,
@@ -121,6 +123,7 @@ Hooks.once("setup", () => {
   if ( mod ) {
     mod.api = {
       getSceneConfig,
+      isTokenExcluded,
       recalculateSceneTokens,
       resetSceneTokens,
       openCalibration: options => depthCalibration.open(options),
@@ -168,6 +171,10 @@ Hooks.on("renderSceneConfig", (app, element) => {
 Hooks.on("closeSceneConfig", app => {
   handleCloseSceneConfig(app);
 });
+
+// Per-token opt-out checkbox in TokenConfig and PrototypeTokenConfig
+Hooks.on("renderTokenConfig", injectTokenConfigOptOut);
+Hooks.on("renderPrototypeTokenConfig", injectTokenConfigOptOut);
 
 // Dynamically show/hide mode-specific fields in RegionBehaviorConfig
 Hooks.on("renderRegionBehaviorConfig", (app, element) => {

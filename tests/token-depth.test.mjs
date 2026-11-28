@@ -331,3 +331,25 @@ test("handlePreCreateToken restores the stored base when pasting into a scene wi
   assert.equal(doc.flags.proscenium._pasted, undefined);
 });
 
+test("excluded tokens are left untouched and opting out restores the base", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const created = createMockTokenDoc(scene, { x: 450, y: 150, flags: { proscenium: { exclude: true } } });
+  handlePreCreateToken(created, {}, {});
+  assert.equal(created.width, 1);
+  assert.equal(created.flags.proscenium.base, undefined);
+
+  const moved = {};
+  prepareTokenPerspectiveUpdate(created, moved, { movement: { [created.id]: { waypoints: [{ x: 450, y: 750 }] } } });
+  assert.deepEqual(moved, {});
+
+  // Opting out a scaled token (0.5x at the horizon) restores its 1x1 base around the same center
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
+  const scaled = createMockTokenDoc(scene, { x: 475, y: 175, width: 0.5, height: 0.5, flags: { proscenium: { base } } });
+  const optOut = { flags: { proscenium: { exclude: true } } };
+  prepareTokenPerspectiveUpdate(scaled, optOut, {});
+  assert.equal(optOut.width, 1);
+  assert.equal(optOut.x, 450);
+  assert.equal(optOut.y, 150);
+  assert.equal(optOut.sort, 7);
+  assert.equal("base" in optOut.flags.proscenium, true);
+});

@@ -42,6 +42,16 @@ export function getSceneConfig(scene) {
 }
 
 /**
+ * Whether a token has opted out of Proscenium via `flags.proscenium.exclude`.
+ * @param {TokenDocument|object} tokenDoc
+ * @returns {boolean}
+ */
+export function isTokenExcluded(tokenDoc) {
+  const source = tokenDoc?._source ?? tokenDoc;
+  return source?.flags?.[MODULE_ID]?.exclude === true;
+}
+
+/**
  * Read a TokenDocument's unscaled base dimensions, texture scale, and sort order.
  * @param {TokenDocument} tokenDoc
  * @returns {{width: number, height: number, scaleX: number, scaleY: number, sort: number}}
@@ -321,7 +331,7 @@ export function handlePasteTokenData(data, { cut = false } = {}) {
 /**
  * Apply Proscenium perspective when a TokenDocument is first created on an enabled scene.
  * Tokens arriving with a stored base (copy & paste, token-to-prototype assignment) into a scene where
- * Proscenium is disabled are restored to that base so no stale scaling leaks across scenes.
+ * Proscenium does not apply are restored to that base so no stale scaling leaks across scenes.
  * @param {TokenDocument} tokenDoc
  * @param {object} data
  * @param {object} options
@@ -347,7 +357,7 @@ export function handlePreCreateToken(tokenDoc, data, options) {
   // use center for initial placement so the pasted token lands at the cursor.
   const effectiveAnchorMode = (hadStoredBase && isPasted) ? ANCHOR_MODES.CENTER : config.anchorMode;
 
-  if ( !config.enabled ) {
+  if ( !config.enabled || isTokenExcluded(tokenDoc) ) {
     if ( hadStoredBase ) restoreCreatedTokenBase(tokenDoc, ctx, effectiveAnchorMode);
     return;
   }
@@ -405,6 +415,36 @@ function restoreCreatedTokenBase(tokenDoc, ctx, anchorMode) {
 }
 
 /**
+ * Apply the restore fields for a token that just opted out of Proscenium.
+ * @param {TokenDocument} tokenDoc
+ * @param {object} changed
+ */
+function restoreExcludedTokenUpdate(tokenDoc, changed) {
+  const ctx = createTransformContext(tokenDoc);
+  const src = tokenDoc._source;
+  const placement = {
+    x: changed.x ?? src.x,
+    y: changed.y ?? src.y,
+    width: changed.width ?? src.width,
+    height: changed.height ?? src.height
+  };
+  const restored = computeRestoreFields(ctx, placement, getBaseTokenMetrics(tokenDoc));
+  if (
+    restored.x !== placement.x || restored.y !== placement.y
+    || restored.width !== placement.width || restored.height !== placement.height
+  ) {
+    changed.x = restored.x;
+    changed.y = restored.y;
+    changed.width = restored.width;
+    changed.height = restored.height;
+  }
+  setNestedProperty(changed, "texture.scaleX", restored.texture.scaleX);
+  setNestedProperty(changed, "texture.scaleY", restored.texture.scaleY);
+  changed.sort = restored.sort;
+  setNestedProperty(changed, `flags.${MODULE_ID}.base`, createForcedDeletion());
+}
+
+/**
  * Phase 1 of the Proscenium update pipeline, run BEFORE the core `TokenDocument#_preUpdate`.
  * Rewrites waypoints and explicit dimensions so Foundry v14 pathfinding, wall constraints, measurements,
  * movement history, and waypoint animations all operate on perspective-adjusted coordinates.
@@ -419,6 +459,14 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   let pending = pendingUpdates.get(options);
   if ( pending?.has(tokenDoc.id) ) return;
 
+  const flagChanges = changed.flags?.[MODULE_ID];
+  const wasExcluded = isTokenExcluded(tokenDoc);
+  const willBeExcluded = (flagChanges && ("exclude" in flagChanges)) ? flagChanges.exclude === true : wasExcluded;
+  if ( willBeExcluded ) {
+    if ( !wasExcluded && tokenDoc.getFlag?.(MODULE_ID, "base") ) restoreExcludedTokenUpdate(tokenDoc, changed);
+    return;
+  }
+
   const scene = tokenDoc.parent;
   const config = getSceneConfig(scene);
   if ( !config.enabled ) return;
@@ -432,8 +480,10 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   const hasWaypoints = Array.isArray(movementEntry?.waypoints) && movementEntry.waypoints.length > 0;
   const lastWaypoint = hasWaypoints ? movementEntry.waypoints.at(-1) : null;
   const isPaste = Boolean(options.isPaste);
+  const rejoining = wasExcluded;
 
-  const positionChanged = hasWaypoints
+  const positionChanged = rejoining
+    || hasWaypoints
     || ("x" in changed)
     || ("y" in changed)
     || ("elevation" in changed)
@@ -622,6 +672,7 @@ export function applyPreviewPerspective(token, flags) {
   if ( !token?.isPreview ) return;
   const previewType = token._previewType;
   if ( previewType !== "dragging" && previewType !== "creation" ) return;
+  if ( isTokenExcluded(token.document) ) return;
 
   const scene = token.document?.parent;
   const config = getSceneConfig(scene);
@@ -717,6 +768,7 @@ export async function recalculateSceneTokens(scene, { duration = 200, configOver
 
   const updates = [];
   for ( const tokenDoc of scene.tokens ) {
+    if ( isTokenExcluded(tokenDoc) ) continue;
     const ctx = createTransformContext(tokenDoc, scene, config);
     const base = getBaseTokenMetrics(tokenDoc);
     const transform = computeTokenTransformAt(ctx, base, getSourcePlacement(tokenDoc));

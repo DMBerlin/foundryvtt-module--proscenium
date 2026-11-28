@@ -140,6 +140,12 @@
         "Perspective": "Perspectiva (1/d)",
         "Linear": "Linear"
       }
+    },
+    "TokenConfig": {
+      "Exclude": {
+        "Label": "Ignorar Proscenium",
+        "Hint": "Mantém este token com tamanho e ordem próprios em cenas com Proscenium. Ao ativar, o tamanho original é restaurado."
+      }
     }
   }
 }
