@@ -1,0 +1,128 @@
+{
+  "PROSCENIUM": {
+    "Title": "Proscenium",
+    "Controls": {
+      "DepthGuides": "Proscenium: Depth Guides",
+      "ToggleDepthGuidesHint": "Show and drag the Horizon and Foreground perspective lines directly on the canvas"
+    },
+    "Canvas": {
+      "HorizonLabel": "Horizon",
+      "ForegroundLabel": "Foreground",
+      "ApplyHint": "Drag lines vertically to adjust depth perspective"
+    },
+    "SceneConfig": {
+      "TabLabel": "Proscenium",
+      "SectionEnable": "Perspective Depth",
+      "SectionGeometry": "Horizon & Foreground Planes",
+      "SectionBehavior": "Scaling & Ordering",
+      "Enabled": {
+        "Label": "Enable Depth Perspective",
+        "Hint": "Automatically scale tokens based on their vertical depth on this scene."
+      },
+      "HorizonY": {
+        "Label": "Horizon Position (Y)",
+        "Hint": "Normalized vertical position (0 = top of scene art, 1 = bottom) of the furthest point."
+      },
+      "ForegroundY": {
+        "Label": "Foreground Position (Y)",
+        "Hint": "Normalized vertical position of the plane closest to the camera."
+      },
+      "MinScale": {
+        "Label": "Horizon Scale",
+        "Hint": "Scale multiplier applied to tokens at or behind the horizon line."
+      },
+      "MaxScale": {
+        "Label": "Foreground Scale",
+        "Hint": "Scale multiplier applied to tokens at or in front of the foreground line."
+      },
+      "Curve": {
+        "Label": "Depth Curve",
+        "Hint": "Perspective simulates camera foreshortening (1/d); Linear interpolates evenly.",
+        "Perspective": "Perspective (1/d)",
+        "Linear": "Linear"
+      },
+      "DepthStrength": {
+        "Label": "Scene Depth Factor",
+        "Hint": "Controls how strongly distance compresses the background in Perspective mode (0 = linear, higher = deeper)."
+      },
+      "ScalingMode": {
+        "Label": "Scaling Target",
+        "Hint": "Auto scales token width/height on gridless scenes and texture scale on gridded scenes.",
+        "Auto": "Auto (Hybrid)",
+        "Dimensions": "Token Dimensions (width/height)",
+        "Texture": "Artwork Only (texture.scaleX/Y)"
+      },
+      "AnchorMode": {
+        "Label": "Depth Anchor Point",
+        "Hint": "Which part of the token samples scene depth and stays pinned while scaling.",
+        "Center": "Token Center",
+        "Feet": "Bottom Edge (Feet)"
+      },
+      "AutoSort": {
+        "Label": "Auto Z-Order (Front/Back)",
+        "Hint": "Automatically set token sort order by depth so foreground tokens render in front of background tokens."
+      },
+      "Clamp": {
+        "Label": "Clamp Outside Planes",
+        "Hint": "Prevent tokens placed past the horizon or foreground lines from scaling beyond Min/Max Scale."
+      },
+      "Actions": {
+        "ApplyAll": "Recalculate All Tokens",
+        "ResetAll": "Reset Tokens to Base Size",
+        "ToggleGuides": "Toggle Canvas Guides"
+      }
+    },
+    "Notifications": {
+      "AppliedCount": "Proscenium updated perspective for {count} token(s).",
+      "ResetCount": "Proscenium restored base size for {count} token(s).",
+      "NoActiveCanvas": "View this scene on the canvas to use interactive depth guides."
+    },
+    "DepthZone": {
+      "TypeLabel": "Proscenium: Depth Zone",
+      "TypeHint": "Override scene perspective scale or Z-sort order inside this Region (e.g., upper balcony, bar counter, sunken pit).",
+      "MODES": {
+        "Fixed": "Fixed Scale",
+        "Gradient": "Local Y Gradient",
+        "Multiplier": "Scale Multiplier"
+      },
+      "FIELDS": {
+        "mode": {
+          "label": "Zone Mode",
+          "hint": "How this region alters token perspective inside its bounds."
+        },
+        "scale": {
+          "label": "Fixed Scale",
+          "hint": "Constant perspective scale applied inside this zone (Fixed mode)."
+        },
+        "scaleMultiplier": {
+          "label": "Scale Multiplier",
+          "hint": "Multiplies the scene's calculated perspective scale (Multiplier mode)."
+        },
+        "minScale": {
+          "label": "Zone Top Scale",
+          "hint": "Scale at the top edge of this region (Local Gradient mode)."
+        },
+        "maxScale": {
+          "label": "Zone Bottom Scale",
+          "hint": "Scale at the bottom edge of this region (Local Gradient mode)."
+        },
+        "curve": {
+          "label": "Zone Curve",
+          "hint": "Interpolation curve within this region (Local Gradient mode)."
+        },
+        "depthStrength": {
+          "label": "Zone Depth Factor",
+          "hint": "Perspective foreshortening factor inside this region (Local Gradient mode)."
+        },
+        "sortOffset": {
+          "label": "Z-Sort Offset",
+          "hint": "Added to automatic token sort order (positive renders in front, negative behind)."
+        },
+        "priority": {
+          "label": "Zone Priority",
+          "hint": "When multiple depth zones overlap, the highest priority wins."
+        }
+      }
+    }
+  }
+}

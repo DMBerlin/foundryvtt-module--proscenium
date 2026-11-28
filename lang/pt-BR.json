@@ -1,0 +1,128 @@
+{
+  "PROSCENIUM": {
+    "Title": "Proscenium",
+    "Controls": {
+      "DepthGuides": "Proscenium: Guias de Profundidade",
+      "ToggleDepthGuidesHint": "Exibe e permite arrastar as linhas de Horizonte e Primeiro Plano direto no canvas"
+    },
+    "Canvas": {
+      "HorizonLabel": "Horizonte",
+      "ForegroundLabel": "Primeiro Plano",
+      "ApplyHint": "Arraste as linhas verticalmente para ajustar a perspectiva"
+    },
+    "SceneConfig": {
+      "TabLabel": "Proscenium",
+      "SectionEnable": "Profundidade em Perspectiva",
+      "SectionGeometry": "Planos de Horizonte e Primeiro Plano",
+      "SectionBehavior": "Escala e Ordenação (Z)",
+      "Enabled": {
+        "Label": "Ativar Perspectiva de Profundidade",
+        "Hint": "Escala os tokens automaticamente conforme a profundidade vertical na cena."
+      },
+      "HorizonY": {
+        "Label": "Posição do Horizonte (Y)",
+        "Hint": "Posição vertical normalizada (0 = topo da arte da cena, 1 = base) do ponto mais distante."
+      },
+      "ForegroundY": {
+        "Label": "Posição do Primeiro Plano (Y)",
+        "Hint": "Posição vertical normalizada do plano mais próximo da câmera."
+      },
+      "MinScale": {
+        "Label": "Escala no Horizonte",
+        "Hint": "Multiplicador de escala para tokens na linha do horizonte ou atrás dela."
+      },
+      "MaxScale": {
+        "Label": "Escala no Primeiro Plano",
+        "Hint": "Multiplicador de escala para tokens na linha de primeiro plano ou à frente dela."
+      },
+      "Curve": {
+        "Label": "Curva de Profundidade",
+        "Hint": "Perspectiva simula redução real por distância (1/d); Linear interpola de forma uniforme.",
+        "Perspective": "Perspectiva (1/d)",
+        "Linear": "Linear"
+      },
+      "DepthStrength": {
+        "Label": "Fator de Profundidade da Cena",
+        "Hint": "Controla quanto a distância comprime o fundo no modo Perspectiva (0 = linear, maior = mais profundo)."
+      },
+      "ScalingMode": {
+        "Label": "Alvo da Escala",
+        "Hint": "Auto escala width/height em cenas sem grid (Gridless) e texture.scaleX/Y em cenas com grid.",
+        "Auto": "Auto (Híbrido)",
+        "Dimensions": "Dimensões do Token (width/height)",
+        "Texture": "Somente Arte (texture.scaleX/Y)"
+      },
+      "AnchorMode": {
+        "Label": "Ponto de Âncora da Profundidade",
+        "Hint": "Qual ponto do token mede a profundidade e permanece fixo ao escalar.",
+        "Center": "Centro do Token",
+        "Feet": "Base (Pés)"
+      },
+      "AutoSort": {
+        "Label": "Ordenação Z Automática (Frente/Fundo)",
+        "Hint": "Define automaticamente a ordem de renderização para que tokens à frente cubram os de trás."
+      },
+      "Clamp": {
+        "Label": "Limitar Fora dos Planos",
+        "Hint": "Impede que tokens além do horizonte ou primeiro plano ultrapassem as escalas mínima/máxima."
+      },
+      "Actions": {
+        "ApplyAll": "Recalcular Todos os Tokens",
+        "ResetAll": "Restaurar Tamanho Base dos Tokens",
+        "ToggleGuides": "Alternar Guias no Canvas"
+      }
+    },
+    "Notifications": {
+      "AppliedCount": "Proscenium atualizou a perspectiva de {count} token(s).",
+      "ResetCount": "Proscenium restaurou o tamanho base de {count} token(s).",
+      "NoActiveCanvas": "Visualize esta cena no canvas para usar as guias interativas de profundidade."
+    },
+    "DepthZone": {
+      "TypeLabel": "Proscenium: Zona de Profundidade",
+      "TypeHint": "Sobrescreve a escala de perspectiva ou ordenação Z dentro desta Region (ex.: sacada, balcão, fosso).",
+      "MODES": {
+        "Fixed": "Escala Fixa",
+        "Gradient": "Gradiente Vertical Local",
+        "Multiplier": "Multiplicador de Escala"
+      },
+      "FIELDS": {
+        "mode": {
+          "label": "Modo da Zona",
+          "hint": "Como esta região altera a perspectiva dos tokens dentro de seus limites."
+        },
+        "scale": {
+          "label": "Escala Fixa",
+          "hint": "Escala de perspectiva constante aplicada dentro desta zona (modo Escala Fixa)."
+        },
+        "scaleMultiplier": {
+          "label": "Multiplicador de Escala",
+          "hint": "Multiplica a escala de perspectiva calculada pela cena (modo Multiplicador)."
+        },
+        "minScale": {
+          "label": "Escala no Topo da Zona",
+          "hint": "Escala na borda superior desta região (modo Gradiente Local)."
+        },
+        "maxScale": {
+          "label": "Escala na Base da Zona",
+          "hint": "Escala na borda inferior desta região (modo Gradiente Local)."
+        },
+        "curve": {
+          "label": "Curva da Zona",
+          "hint": "Curva de interpolação dentro desta região (modo Gradiente Local)."
+        },
+        "depthStrength": {
+          "label": "Fator de Profundidade da Zona",
+          "hint": "Fator de compressão de perspectiva dentro desta região (modo Gradiente Local)."
+        },
+        "sortOffset": {
+          "label": "Deslocamento de Ordenação Z",
+          "hint": "Somado à ordenação automática do token (positivo renderiza à frente, negativo atrás)."
+        },
+        "priority": {
+          "label": "Prioridade da Zona",
+          "hint": "Quando múltiplas zonas de profundidade se sobrepõem, vence a de maior prioridade."
+        }
+      }
+    }
+  }
+}

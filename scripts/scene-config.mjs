@@ -1,0 +1,88 @@
+import { ANCHOR_MODES, CURVE_TYPES, MODULE_ID, SCALING_MODES } from "./constants.mjs";
+import { depthGuides } from "./depth-guides.mjs";
+import { getSceneConfig, recalculateSceneTokens, resetSceneTokens } from "./token-depth.mjs";
+
+const TEMPLATE_PATH = `modules/${MODULE_ID}/templates/scene-depth-tab.hbs`;
+
+/**
+ * Inject the Proscenium tab and settings pane into Foundry v14's ApplicationV2 SceneConfig.
+ * @param {foundry.applications.sheets.SceneConfig} app
+ * @param {HTMLElement} element
+ */
+export async function injectSceneConfigTab(app, element) {
+  if ( !element || !(app?.document instanceof foundry.documents.Scene) ) return;
+  const nav = element.querySelector("nav.sheet-tabs");
+  const tabHost = nav?.parentElement;
+  if ( !nav || !tabHost ) return;
+
+  // Avoid duplicate injection on partial re-renders
+  if ( nav.querySelector('[data-tab="proscenium"]') ) return;
+
+  const isActive = app.tabGroups?.sheet === "proscenium";
+
+  const tabButton = document.createElement("a");
+  if ( isActive ) tabButton.className = "active";
+  tabButton.dataset.action = "tab";
+  tabButton.dataset.group = "sheet";
+  tabButton.dataset.tab = "proscenium";
+  tabButton.innerHTML = `<i class="fa-solid fa-layer-group" inert></i><span>${game.i18n.localize("PROSCENIUM.SceneConfig.TabLabel")}</span>`;
+  nav.appendChild(tabButton);
+
+  const config = getSceneConfig(app.document);
+  const html = await foundry.applications.handlebars.renderTemplate(TEMPLATE_PATH, {
+    rootId: app.id,
+    active: isActive,
+    config,
+    curveChoices: {
+      [CURVE_TYPES.PERSPECTIVE]: "PROSCENIUM.SceneConfig.Curve.Perspective",
+      [CURVE_TYPES.LINEAR]: "PROSCENIUM.SceneConfig.Curve.Linear"
+    },
+    scalingChoices: {
+      [SCALING_MODES.AUTO]: "PROSCENIUM.SceneConfig.ScalingMode.Auto",
+      [SCALING_MODES.DIMENSIONS]: "PROSCENIUM.SceneConfig.ScalingMode.Dimensions",
+      [SCALING_MODES.TEXTURE]: "PROSCENIUM.SceneConfig.ScalingMode.Texture"
+    },
+    anchorChoices: {
+      [ANCHOR_MODES.CENTER]: "PROSCENIUM.SceneConfig.AnchorMode.Center",
+      [ANCHOR_MODES.FEET]: "PROSCENIUM.SceneConfig.AnchorMode.Feet"
+    }
+  });
+
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = html.trim();
+  const tabPanel = wrapper.firstElementChild;
+  if ( !tabPanel ) return;
+
+  const footer = tabHost.querySelector("footer.form-footer, .form-footer");
+  if ( footer ) footer.before(tabPanel);
+  else tabHost.appendChild(tabPanel);
+
+  // Sync range slider value readout
+  const rangeInput = tabPanel.querySelector("input[data-proscenium-range]");
+  const rangeReadout = tabPanel.querySelector(".range-value");
+  if ( rangeInput && rangeReadout ) {
+    rangeInput.addEventListener("input", () => {
+      rangeReadout.textContent = rangeInput.value;
+    });
+  }
+
+  // Bind action buttons
+  tabPanel.querySelector('[data-proscenium-action="toggle-guides"]')?.addEventListener("click", () => {
+    if ( !canvas?.ready || canvas.scene?.id !== app.document.id ) {
+      ui.notifications.warn(game.i18n.localize("PROSCENIUM.Notifications.NoActiveCanvas"));
+      return;
+    }
+    depthGuides.toggle();
+    ui.controls?.render();
+  });
+
+  tabPanel.querySelector('[data-proscenium-action="apply-all"]')?.addEventListener("click", async () => {
+    const count = await recalculateSceneTokens(app.document);
+    ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.AppliedCount", { count }));
+  });
+
+  tabPanel.querySelector('[data-proscenium-action="reset-all"]')?.addEventListener("click", async () => {
+    const count = await resetSceneTokens(app.document);
+    ui.notifications.info(game.i18n.format("PROSCENIUM.Notifications.ResetCount", { count }));
+  });
+}

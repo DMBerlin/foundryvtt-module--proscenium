@@ -1,0 +1,42 @@
+{
+  "id": "proscenium",
+  "title": "Proscenium",
+  "description": "System-agnostic Z-axis depth perspective for Theater of the Mind scenes in Foundry VTT v14+: dynamically scales tokens between horizon and foreground, supports native Region depth zones, live drag previews, draggable canvas depth guides, and automatic foreground/background Z-sorting.",
+  "version": "0.1.0",
+  "authors": [
+    {
+      "name": "Daniel Berlin",
+      "url": "https://github.com/DMBerlin"
+    }
+  ],
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14.370"
+  },
+  "esmodules": [
+    "scripts/proscenium.mjs"
+  ],
+  "styles": [
+    "styles/proscenium.css"
+  ],
+  "languages": [
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    },
+    {
+      "lang": "pt-BR",
+      "name": "Português (Brasil)",
+      "path": "lang/pt-BR.json"
+    }
+  ],
+  "documentTypes": {
+    "RegionBehavior": {
+      "depthZone": {}
+    }
+  },
+  "url": "https://github.com/DMBerlin/foundryvtt-module--proscenium",
+  "manifest": "https://github.com/DMBerlin/foundryvtt-module--proscenium/releases/latest/download/module.json",
+  "download": "https://github.com/DMBerlin/foundryvtt-module--proscenium/releases/latest/download/module.zip"
+}
