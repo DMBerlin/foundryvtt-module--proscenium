@@ -482,7 +482,7 @@ class DepthCalibrationSession {
           <label for="proscenium-hud-minScale">${loc("PROSCENIUM.Canvas.FarLabel")}</label>
           <div class="proscenium-calibration-hud__stepper">
             <button type="button" data-nudge="minScale" data-delta="-0.05" aria-label="-">−</button>
-            <input type="number" id="proscenium-hud-minScale" data-field="minScale" min="${SCALE_BOUNDS.MIN}" max="${SCALE_BOUNDS.MAX}" step="0.05" value="${this.#draft.minScale}" />
+            <input type="number" id="proscenium-hud-minScale" data-field="minScale" min="${SCALE_BOUNDS.MIN}" max="${SCALE_BOUNDS.MAX}" step="any" value="${this.#draft.minScale}" />
             <button type="button" data-nudge="minScale" data-delta="0.05" aria-label="+">+</button>
           </div>
         </div>
@@ -491,7 +491,7 @@ class DepthCalibrationSession {
           <label for="proscenium-hud-maxScale">${loc("PROSCENIUM.Canvas.NearLabel")}</label>
           <div class="proscenium-calibration-hud__stepper">
             <button type="button" data-nudge="maxScale" data-delta="-0.05" aria-label="-">−</button>
-            <input type="number" id="proscenium-hud-maxScale" data-field="maxScale" min="${SCALE_BOUNDS.MIN}" max="${SCALE_BOUNDS.MAX}" step="0.05" value="${this.#draft.maxScale}" />
+            <input type="number" id="proscenium-hud-maxScale" data-field="maxScale" min="${SCALE_BOUNDS.MIN}" max="${SCALE_BOUNDS.MAX}" step="any" value="${this.#draft.maxScale}" />
             <button type="button" data-nudge="maxScale" data-delta="0.05" aria-label="+">+</button>
           </div>
         </div>
@@ -512,11 +512,11 @@ class DepthCalibrationSession {
         <div class="proscenium-calibration-hud__grid">
           <div class="proscenium-calibration-hud__field">
             <label for="proscenium-hud-horizonY">${loc("PROSCENIUM.SceneConfig.PlanesY.Far")}</label>
-            <input type="number" id="proscenium-hud-horizonY" data-field="horizonY" min="${PLANE_Y_MIN}" max="${PLANE_Y_MAX}" step="0.01" value="${this.#draft.horizonY}" />
+            <input type="number" id="proscenium-hud-horizonY" data-field="horizonY" min="${PLANE_Y_MIN}" max="${PLANE_Y_MAX}" step="any" value="${this.#draft.horizonY}" />
           </div>
           <div class="proscenium-calibration-hud__field">
             <label for="proscenium-hud-foregroundY">${loc("PROSCENIUM.SceneConfig.PlanesY.Near")}</label>
-            <input type="number" id="proscenium-hud-foregroundY" data-field="foregroundY" min="${PLANE_Y_MIN}" max="${PLANE_Y_MAX}" step="0.01" value="${this.#draft.foregroundY}" />
+            <input type="number" id="proscenium-hud-foregroundY" data-field="foregroundY" min="${PLANE_Y_MIN}" max="${PLANE_Y_MAX}" step="any" value="${this.#draft.foregroundY}" />
           </div>
         </div>
       </details>

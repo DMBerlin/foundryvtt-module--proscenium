@@ -26,9 +26,9 @@
       <span class="label">{{localize "PROSCENIUM.SceneConfig.ScaleRange.Label"}}</span>
       <div class="form-fields">
         <label for="{{rootId}}-proscenium-minScale">{{localize "PROSCENIUM.SceneConfig.ScaleRange.Far"}}</label>
-        <input type="number" id="{{rootId}}-proscenium-minScale" name="flags.proscenium.minScale" value="{{config.minScale}}" min="0.05" max="10" step="0.05" />
+        <input type="number" id="{{rootId}}-proscenium-minScale" name="flags.proscenium.minScale" value="{{config.minScale}}" min="0.05" max="10" step="any" />
         <label for="{{rootId}}-proscenium-maxScale">{{localize "PROSCENIUM.SceneConfig.ScaleRange.Near"}}</label>
-        <input type="number" id="{{rootId}}-proscenium-maxScale" name="flags.proscenium.maxScale" value="{{config.maxScale}}" min="0.05" max="10" step="0.05" />
+        <input type="number" id="{{rootId}}-proscenium-maxScale" name="flags.proscenium.maxScale" value="{{config.maxScale}}" min="0.05" max="10" step="any" />
       </div>
       <p class="hint">{{localize "PROSCENIUM.SceneConfig.ScaleRange.Hint"}}</p>
     </div>
@@ -48,9 +48,9 @@
         <span class="label">{{localize "PROSCENIUM.SceneConfig.PlanesY.Label"}}</span>
         <div class="form-fields">
           <label for="{{rootId}}-proscenium-horizonY">{{localize "PROSCENIUM.SceneConfig.PlanesY.Far"}}</label>
-          <input type="number" id="{{rootId}}-proscenium-horizonY" name="flags.proscenium.horizonY" value="{{config.horizonY}}" step="0.01" />
+          <input type="number" id="{{rootId}}-proscenium-horizonY" name="flags.proscenium.horizonY" value="{{config.horizonY}}" step="any" />
           <label for="{{rootId}}-proscenium-foregroundY">{{localize "PROSCENIUM.SceneConfig.PlanesY.Near"}}</label>
-          <input type="number" id="{{rootId}}-proscenium-foregroundY" name="flags.proscenium.foregroundY" value="{{config.foregroundY}}" step="0.01" />
+          <input type="number" id="{{rootId}}-proscenium-foregroundY" name="flags.proscenium.foregroundY" value="{{config.foregroundY}}" step="any" />
         </div>
         <p class="hint">{{localize "PROSCENIUM.SceneConfig.PlanesY.Hint"}}</p>
       </div>
