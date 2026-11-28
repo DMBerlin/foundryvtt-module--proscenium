@@ -320,6 +320,8 @@ export function handlePasteTokenData(data, { cut = false } = {}) {
 
 /**
  * Apply Proscenium perspective when a TokenDocument is first created on an enabled scene.
+ * Tokens arriving with a stored base (copy & paste, token-to-prototype assignment) into a scene where
+ * Proscenium is disabled are restored to that base so no stale scaling leaks across scenes.
  * @param {TokenDocument} tokenDoc
  * @param {object} data
  * @param {object} options
@@ -345,7 +347,10 @@ export function handlePreCreateToken(tokenDoc, data, options) {
   // use center for initial placement so the pasted token lands at the cursor.
   const effectiveAnchorMode = (hadStoredBase && isPasted) ? ANCHOR_MODES.CENTER : config.anchorMode;
 
-  if ( !config.enabled ) return;
+  if ( !config.enabled ) {
+    if ( hadStoredBase ) restoreCreatedTokenBase(tokenDoc, ctx, effectiveAnchorMode);
+    return;
+  }
 
   const base = getBaseTokenMetrics(tokenDoc);
   const placement = getSourcePlacement(tokenDoc);
@@ -379,6 +384,23 @@ export function handlePreCreateToken(tokenDoc, data, options) {
     tokenDoc.updateSource(update);
   } catch(err) {
     console.warn(`${MODULE_ID} | Failed to apply initial perspective on Token creation:`, err);
+  }
+}
+
+/**
+ * Restore a token being created to its stored base and drop the base flag.
+ * @param {TokenDocument} tokenDoc
+ * @param {ReturnType<typeof createTransformContext>} ctx
+ * @param {"center"|"feet"} anchorMode
+ */
+function restoreCreatedTokenBase(tokenDoc, ctx, anchorMode) {
+  const base = getBaseTokenMetrics(tokenDoc);
+  const restored = computeRestoreFields(ctx, getSourcePlacement(tokenDoc), base, anchorMode);
+  try {
+    tokenDoc.updateSource(restored);
+    delete tokenDoc._source.flags?.[MODULE_ID]?.base;
+  } catch(err) {
+    console.warn(`${MODULE_ID} | Failed to restore base metrics on Token creation:`, err);
   }
 }
 

@@ -315,3 +315,19 @@ test("reconcileTokenPerspectiveUpdate keeps the base when the core drops a resiz
   assert.equal(changed.flags.proscenium.base.height, 1);
 });
 
+test("handlePreCreateToken restores the stored base when pasting into a scene without Proscenium", () => {
+  const scene = createMockScene({ gridType: 0, proscenium: { enabled: false } });
+  const flags = { proscenium: { base: { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 3 }, _pasted: true } };
+  const doc = createMockTokenDoc(scene, {
+    x: 475, y: 775, width: 0.5, height: 0.5, sort: 800, texture: { scaleX: 1, scaleY: 1 }, flags
+  }); // center (500, 800)
+  handlePreCreateToken(doc, { flags }, {});
+  assert.equal(doc.width, 1);
+  assert.equal(doc.height, 1);
+  assert.equal(doc.x, 450);
+  assert.equal(doc.y, 750);
+  assert.equal(doc.sort, 3);
+  assert.equal(doc.flags.proscenium.base, undefined);
+  assert.equal(doc.flags.proscenium._pasted, undefined);
+});
+
