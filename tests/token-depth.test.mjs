@@ -177,13 +177,13 @@ test("prepareTokenPerspectiveUpdate updates waypoints, preserves feet on TokenCo
     flags: { proscenium: { base: { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 } } }
   });
 
-  // 1. TokenConfig resize via waypoint (width=2, height=2) keeps feet pinned at (500, 500)
+  // 1. TokenConfig submits only the edited fields as a waypoint; the resize keeps the feet pinned at (500, 500)
   const resizeChanges = {};
   const resizeOptions = {
     movement: {
       [doc.id]: {
         method: "config",
-        waypoints: [{ x: 450, y: 400, width: 2, height: 2 }]
+        waypoints: [{ width: 2, height: 2, action: "displace" }]
       }
     }
   };
@@ -316,10 +316,32 @@ test("reconcileTokenPerspectiveUpdate keeps the base when the core drops a resiz
   assert.equal(changed.flags.proscenium.base.height, 1);
 });
 
+test("TokenDocument#resize keeps the center it already computed and partial waypoints inherit from the previous one", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const doc = createMockTokenDoc(scene, {
+    x: 450,
+    y: 450, // center (500, 500) -> scale 1.0
+    flags: { proscenium: { base: { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 } } }
+  });
+  // The core re-centers a resize with the new footprint before the update (Scene#moveTokens)
+  const resizeOptions = { movement: { [doc.id]: { waypoints: [{ x: 400, y: 400, width: 2, height: 2 }] } } };
+  const resized = {};
+  prepareTokenPerspectiveUpdate(doc, resized, resizeOptions);
+  assert.deepEqual(resizeOptions.movement[doc.id].waypoints[0], { x: 400, y: 400, width: 2, height: 2 });
+  assert.equal(resized.flags.proscenium.base.width, 2);
+
+  // An omitted x is inherited from the previous waypoint, not from the token
+  const doc2 = createMockTokenDoc(scene, { x: 450, y: 450 });
+  const pathOptions = { movement: { [doc2.id]: { waypoints: [{ x: 600, y: 450 }, { y: 460 }] } } };
+  prepareTokenPerspectiveUpdate(doc2, {}, pathOptions);
+  const [first, last] = pathOptions.movement[doc2.id].waypoints;
+  assert.ok(Math.abs(last.x - first.x) <= 1, `expected x near ${first.x}, got ${last.x}`);
+});
+
 test("a resize on the final waypoint is committed only when the core reaches that waypoint", () => {
   const scene = createMockScene({ gridType: 0 });
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
-  const makeMove = () => ({ waypoints: [{ x: 450, y: 550 }, { x: 450, y: 650, width: 2, height: 2 }] });
+  const makeMove = () => ({ waypoints: [{ x: 450, y: 550 }, { x: 400, y: 600, width: 2, height: 2 }] });
 
   // The core stops at the first checkpoint: the original base still sizes that waypoint and is kept
   const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
@@ -439,7 +461,7 @@ test("a movement resumed after a Region checkpoint is not rescaled and carries i
   const scene = createMockScene({ gridType: 0 });
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
   const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
-  const options = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 550 }, { x: 450, y: 650, width: 2, height: 2 }] } } };
+  const options = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 550 }, { x: 400, y: 600, width: 2, height: 2 }] } } };
   const changed = {};
   const state = prepareTokenPerspectiveUpdate(doc, changed, options);
   const [first, final] = options.movement[doc.id].waypoints.map(w => ({ ...w }));

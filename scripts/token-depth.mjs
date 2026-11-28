@@ -9,7 +9,7 @@ import {
   resolveEffectiveScalingTarget,
   roundTo
 } from "./perspective.mjs";
-import { getFinalSegment, isWithinFinalSegment, sameFootprint, sameSize } from "./movement-geometry.mjs";
+import { getAnchorFootprint, getFinalSegment, isWithinFinalSegment, resolveWaypoints, sameFootprint, sameSize } from "./movement-geometry.mjs";
 
 const DEPTH_ZONE_TYPE = `${MODULE_ID}.depthZone`;
 
@@ -662,6 +662,11 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   const movementEntry = options.movement?.[tokenDoc.id];
   const hasWaypoints = Array.isArray(movementEntry?.waypoints) && movementEntry.waypoints.length > 0;
   const lastWaypoint = hasWaypoints ? movementEntry.waypoints.at(-1) : null;
+  // Waypoints may omit fields, which the core inherits from the previous waypoint, not from the token
+  const resolvedWaypoints = hasWaypoints ? resolveWaypoints(getSourcePlacement(tokenDoc), movementEntry.waypoints) : [];
+  const lastResolved = resolvedWaypoints.at(-1) ?? null;
+  const anchorFootprints = resolvedWaypoints.map((resolved, i) => getAnchorFootprint(movementEntry.waypoints[i],
+    resolved, resolvedWaypoints[i - 1] ?? getSourcePlacement(tokenDoc)));
   const isPaste = Boolean(options.isPaste);
   const rejoining = wasExcluded;
 
@@ -677,9 +682,8 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
     || (("height" in changed) && changed.height !== tokenDoc._source.height)
   );
   const waypointDimEdited = Boolean(
-    !isPaste && lastWaypoint && (
-      (lastWaypoint.width !== undefined && lastWaypoint.width !== tokenDoc._source.width)
-      || (lastWaypoint.height !== undefined && lastWaypoint.height !== tokenDoc._source.height)
+    !isPaste && lastResolved && (
+      (lastResolved.width !== tokenDoc._source.width) || (lastResolved.height !== tokenDoc._source.height)
     )
   );
   const dimensionEdited = directDimEdited || waypointDimEdited;
@@ -698,21 +702,18 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
 
   // Translate explicit GM/API size or texture-scale edits into updated unscaled base metrics
   if ( dimensionEdited || textureScaleEdited ) {
-    const refPlacement = {
-      x: lastWaypoint?.x ?? changed.x ?? tokenDoc._source.x,
-      y: lastWaypoint?.y ?? changed.y ?? tokenDoc._source.y,
+    // A direct edit keeps the old position, so its anchor is pinned with the pre-resize size
+    const refPlacement = anchorFootprints.at(-1) ?? {
+      x: changed.x ?? tokenDoc._source.x,
+      y: changed.y ?? tokenDoc._source.y,
       width: tokenDoc._source.width,
-      height: tokenDoc._source.height
+      height: tokenDoc._source.height,
+      elevation: changed.elevation ?? tokenDoc._source.elevation ?? 0,
+      level: changed.level ?? tokenDoc._source.level ?? null
     };
     const { widthPx, heightPx } = ctx.getPixelSize(refPlacement.width, refPlacement.height);
     const anchor = getAnchorPoint({ x: refPlacement.x, y: refPlacement.y, widthPx, heightPx }, config.anchorMode);
-    const { scale } = resolveScaleAtAnchor(
-      scene,
-      anchor,
-      lastWaypoint?.elevation ?? changed.elevation ?? tokenDoc._source.elevation ?? 0,
-      lastWaypoint?.level ?? changed.level ?? tokenDoc._source.level ?? null,
-      config
-    );
+    const { scale } = resolveScaleAtAnchor(scene, anchor, refPlacement.elevation, refPlacement.level, config);
     const safeScale = Math.max(SCALE_BOUNDS.MIN, scale);
     const unscaleDimension = edited => (scalingTarget === SCALING_MODES.DIMENSIONS
       ? roundTo(clampNumber(Number(edited) / safeScale, SCALE_BOUNDS.MIN, 100), 4)
@@ -725,12 +726,8 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
     };
 
     base = { ...base };
-    const editedW = waypointDimEdited && lastWaypoint.width !== undefined
-      ? lastWaypoint.width
-      : ("width" in changed ? changed.width : undefined);
-    const editedH = waypointDimEdited && lastWaypoint.height !== undefined
-      ? lastWaypoint.height
-      : ("height" in changed ? changed.height : undefined);
+    const editedW = waypointDimEdited ? lastResolved.width : ("width" in changed ? changed.width : undefined);
+    const editedH = waypointDimEdited ? lastResolved.height : ("height" in changed ? changed.height : undefined);
 
     if ( editedW !== undefined ) base.width = unscaleDimension(editedW);
     if ( editedH !== undefined ) base.height = unscaleDimension(editedH);
@@ -752,15 +749,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
       // A resize belongs to the final waypoint only; earlier checkpoints keep the original base so a
       // movement the core splits or truncates never commits the unaccepted size.
       const wpBase = (waypointDimEdited && (i < lastIndex)) ? originalBase : base;
-      // On resize waypoints, use the pre-resize _source width/height to preserve the token's anchor (especially feet)
-      finalTransform = computeTokenTransformAt(ctx, wpBase, {
-        x: wp.x ?? tokenDoc._source.x,
-        y: wp.y ?? tokenDoc._source.y,
-        width: waypointDimEdited ? tokenDoc._source.width : (wp.width ?? tokenDoc._source.width),
-        height: waypointDimEdited ? tokenDoc._source.height : (wp.height ?? tokenDoc._source.height),
-        elevation: wp.elevation ?? tokenDoc._source.elevation ?? 0,
-        level: wp.level ?? tokenDoc._source.level ?? null
-      });
+      finalTransform = computeTokenTransformAt(ctx, wpBase, anchorFootprints[i]);
       if ( scalingTarget === SCALING_MODES.DIMENSIONS ) {
         wp.x = finalTransform.x;
         wp.y = finalTransform.y;
@@ -768,7 +757,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
         wp.height = finalTransform.height;
       }
     }
-    target = { width: lastWaypoint.width, height: lastWaypoint.height };
+    target = { width: lastWaypoint.width ?? lastResolved.width, height: lastWaypoint.height ?? lastResolved.height };
     if ( waypointDimEdited ) finalSegment = getFinalSegment(getSourcePlacement(tokenDoc), movementEntry.waypoints, ctx.getCenterPoint);
   } else {
     // Use pre-resize _source dimensions when resizing so feet/center anchor remains pinned

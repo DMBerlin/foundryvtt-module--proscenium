@@ -35,6 +35,42 @@ export function sameFootprint(a, b) {
 }
 
 /**
+ * Resolve partial waypoints the way the core does: every omitted field is inherited from the previous waypoint,
+ * and the first one inherits from the token's current placement (foundry.mjs, TokenDocument movement cleaning).
+ * @template {Footprint & {elevation: number, level: string|null}} P
+ * @param {P} origin
+ * @param {Partial<P>[]} waypoints
+ * @returns {P[]}
+ */
+export function resolveWaypoints(origin, waypoints) {
+  let previous = origin;
+  return waypoints.map(wp => {
+    const resolved = { ...previous };
+    for ( const key of Object.keys(origin) ) {
+      if ( wp[key] !== undefined ) resolved[key] = wp[key];
+    }
+    previous = resolved;
+    return resolved;
+  });
+}
+
+/**
+ * The footprint whose anchor a resolved waypoint keeps. A waypoint that changes size without giving a position
+ * (Token Configuration submits only the edited fields) inherits the previous top-left, so its anchor is pinned with
+ * the previous size; a waypoint with an explicit position (`TokenDocument#resize` re-centers it) already places
+ * its own footprint.
+ * @template {Footprint} P
+ * @param {Partial<P>} raw        The waypoint as requested
+ * @param {P} resolved            The same waypoint after {@link resolveWaypoints}
+ * @param {P} previous            The resolved waypoint before it, or the token's placement
+ * @returns {P}
+ */
+export function getAnchorFootprint(raw, resolved, previous) {
+  if ( (raw.x !== undefined) || (raw.y !== undefined) ) return resolved;
+  return { ...resolved, width: previous.width, height: previous.height };
+}
+
+/**
  * The last segment of a waypoint path, resolving omitted waypoint fields from the previous point like the core does.
  * `from` and `to` are pivot centers in pixels; `end` is the final waypoint's rounded top-left position.
  * @param {Footprint} origin       The token's current placement
