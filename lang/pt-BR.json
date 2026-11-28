@@ -16,6 +16,7 @@
       "CalibrationHint": "Arraste as linhas de Fundo/Frente verticalmente, deslize os tokens de referência na linha ou mova o Token Teste verde livremente. Esc cancela.",
       "CoincidentWarning": "Os planos de Fundo e Frente estão sobrepostos — usando escala média.",
       "ExactYToggle": "Posições Y exatas",
+      "ResetStandIns": "Centralizar Tokens de Teste",
       "SaveUpdatesTokensHint": "Salvar recalcula os tokens desta cena.",
       "ApplyToSheet": "Aplicar na Configuração",
       "SaveDirect": "Salvar",

@@ -5,6 +5,7 @@ import {
   normalizeSceneConfig,
   pixelYToNormalized,
   resolveDepthLinesPixels,
+  resolveEffectiveScalingTarget,
   roundTo
 } from "./perspective.mjs";
 import { getSceneConfig, resolveScaleAtAnchor } from "./token-depth.mjs";
@@ -13,10 +14,32 @@ const COLOR_FAR = 0x38bdf8;
 const COLOR_NEAR = 0xf59e0b;
 const COLOR_MID = 0xe2e8f0;
 const COLOR_PROBE = 0x34d399;
+const PLANE_Y_MIN = -2;
+const PLANE_Y_MAX = 3;
 
 function createCanvasText(text, style) {
   const TextClass = foundry?.canvas?.containers?.PreciseText ?? PIXI.Text;
   return new TextClass(text, style);
+}
+
+/**
+ * Compute visual pixel size for a synthetic 1x1 token at a given scale,
+ * matching Foundry's hexagonal packing when in `dimensions` mode on a hex grid.
+ * @param {Scene} scene
+ * @param {number} scale
+ * @param {"dimensions"|"texture"} scalingTarget
+ */
+function computeReferencePixelSize(scene, scale, scalingTarget) {
+  const grid = scene?.grid;
+  const sizeX = Math.max(20, Number(grid?.sizeX ?? grid?.size ?? 100));
+  const sizeY = Math.max(20, Number(grid?.sizeY ?? grid?.size ?? 100));
+  let w = scale;
+  let h = scale;
+  if ( scalingTarget === "dimensions" && grid?.isHexagonal ) {
+    if ( grid.columns ) w = (0.75 * Math.floor(w)) + (0.5 * (w % 1)) + 0.25;
+    else h = (0.75 * Math.floor(h)) + (0.5 * (h % 1)) + 0.25;
+  }
+  return { widthPx: w * sizeX, heightPx: h * sizeY };
 }
 
 /**
@@ -97,11 +120,7 @@ class DepthCalibrationSession {
     this.#growthEdited = false;
     this.#saving = false;
 
-    // Position initial stand-ins nicely spaced across the scene
-    this.#farRefX = 0.25;
-    this.#nearRefX = 0.75;
-    this.#probeX = 0.5;
-    this.#probeY = (baseCfg.horizonY + baseCfg.foregroundY) / 2;
+    this.#resetStandInPositions();
 
     if ( this.#ownerSheet && typeof this.#ownerSheet.minimize === "function" ) {
       this.#ownerSheet.minimize();
@@ -112,6 +131,17 @@ class DepthCalibrationSession {
     window.addEventListener("keydown", this.#onKeyDown, true);
     this.#redrawAll();
     return true;
+  }
+
+  /**
+   * Reset the 3 transient stand-in tokens back into centered positions without altering plane settings.
+   */
+  #resetStandInPositions() {
+    this.#farRefX = 0.25;
+    this.#nearRefX = 0.75;
+    this.#probeX = 0.5;
+    const midY = this.#draft ? (this.#draft.horizonY + this.#draft.foregroundY) / 2 : 0.55;
+    this.#probeY = clampNumber(midY, 0.05, 0.95);
   }
 
   /**
@@ -131,7 +161,7 @@ class DepthCalibrationSession {
   close({ restoreSheet = true } = {}) {
     const sheetToRestore = restoreSheet ? this.#ownerSheet : null;
 
-    this.#detachStageDragListeners();
+    this.#endDrag();
     window.removeEventListener("keydown", this.#onKeyDown, true);
 
     if ( this.#container ) {
@@ -158,7 +188,6 @@ class DepthCalibrationSession {
     this.#initial = null;
     this.#draft = null;
     this.#growthEdited = false;
-    this.#dragging = null;
     this.#saving = false;
 
     if ( sheetToRestore && typeof sheetToRestore.maximize === "function" ) {
@@ -303,10 +332,13 @@ class DepthCalibrationSession {
     token._defaultCursor = cursor;
 
     token.on("pointerdown", event => {
+      // Allow right-click / middle-click to bubble cleanly to Foundry's canvas pan
+      if ( event.button !== 0 || this.#dragging ) return;
       event.stopPropagation();
       const local = event.getLocalPosition(this.#container);
       this.#dragging = {
         type: kind,
+        pointerId: event.pointerId,
         offsetX: token.position.x - local.x,
         offsetY: token.position.y - local.y
       };
@@ -340,8 +372,16 @@ class DepthCalibrationSession {
     handle.addChild(pill, text);
     handle._label = text;
     handle.on("pointerdown", event => {
+      // Allow right-click / middle-click to bubble cleanly to Foundry's canvas pan
+      if ( event.button !== 0 || this.#dragging ) return;
       event.stopPropagation();
-      this.#dragging = { type: "plane", key };
+      const local = event.getLocalPosition(this.#container);
+      this.#dragging = {
+        type: "plane",
+        key,
+        pointerId: event.pointerId,
+        offsetY: handle.position.y - local.y
+      };
       this.#attachStageDragListeners();
     });
     return handle;
@@ -349,13 +389,16 @@ class DepthCalibrationSession {
 
   #onPointerMove = event => {
     if ( !this.#dragging || !this.#active || !this.#draft || !canvas?.ready ) return;
+    if ( this.#dragging.pointerId !== undefined && event.pointerId !== this.#dragging.pointerId ) return;
+
     const local = event.getLocalPosition(this.#container);
     const dims = canvas.dimensions;
     const left = dims.sceneX ?? 0;
     const width = Math.max(1, dims.sceneWidth ?? dims.width);
 
     if ( this.#dragging.type === "plane" ) {
-      this.#draft[this.#dragging.key] = pixelYToNormalized(local.y, dims);
+      const targetY = local.y + (this.#dragging.offsetY ?? 0);
+      this.#draft[this.#dragging.key] = clampNumber(pixelYToNormalized(targetY, dims), PLANE_Y_MIN, PLANE_Y_MAX);
     } else if ( this.#dragging.type === "farRef" ) {
       const targetX = local.x + this.#dragging.offsetX;
       this.#farRefX = clampNumber((targetX - left) / width, 0, 1);
@@ -372,24 +415,45 @@ class DepthCalibrationSession {
     this.#redrawAll();
   };
 
-  #onPointerUp = () => {
-    if ( this.#probeRef ) this.#probeRef.cursor = this.#probeRef._defaultCursor;
-    this.#dragging = null;
-    this.#detachStageDragListeners();
+  #onPointerEnd = event => {
+    if ( !this.#dragging ) return;
+    if ( event?.pointerId !== undefined && this.#dragging.pointerId !== undefined
+      && event.pointerId !== this.#dragging.pointerId ) return;
+    this.#endDrag();
   };
 
+  #endDrag() {
+    if ( this.#probeRef && !this.#probeRef.destroyed ) {
+      this.#probeRef.cursor = this.#probeRef._defaultCursor;
+    }
+    this.#dragging = null;
+    this.#detachStageDragListeners();
+
+    // Reset PIXI DOM cursor if a drag ended mid-gesture (e.g., Esc, cancel, blur)
+    const view = canvas?.app?.view;
+    if ( view?.style && ["grabbing", "ns-resize", "ew-resize"].includes(view.style.cursor) ) {
+      view.style.cursor = "";
+    }
+  }
+
   #attachStageDragListeners() {
-    if ( !canvas?.stage ) return;
-    canvas.stage.on("pointermove", this.#onPointerMove);
-    canvas.stage.on("pointerup", this.#onPointerUp);
-    canvas.stage.on("pointerupoutside", this.#onPointerUp);
+    if ( canvas?.stage ) {
+      canvas.stage.on("pointermove", this.#onPointerMove);
+      canvas.stage.on("pointerup", this.#onPointerEnd);
+      canvas.stage.on("pointerupoutside", this.#onPointerEnd);
+      canvas.stage.on("pointercancel", this.#onPointerEnd);
+    }
+    window.addEventListener("blur", this.#onPointerEnd);
   }
 
   #detachStageDragListeners() {
-    if ( !canvas?.stage ) return;
-    canvas.stage.off("pointermove", this.#onPointerMove);
-    canvas.stage.off("pointerup", this.#onPointerUp);
-    canvas.stage.off("pointerupoutside", this.#onPointerUp);
+    if ( canvas?.stage ) {
+      canvas.stage.off("pointermove", this.#onPointerMove);
+      canvas.stage.off("pointerup", this.#onPointerEnd);
+      canvas.stage.off("pointerupoutside", this.#onPointerEnd);
+      canvas.stage.off("pointercancel", this.#onPointerEnd);
+    }
+    window.removeEventListener("blur", this.#onPointerEnd);
   }
 
   #buildHud() {
@@ -448,16 +512,19 @@ class DepthCalibrationSession {
         <div class="proscenium-calibration-hud__grid">
           <div class="proscenium-calibration-hud__field">
             <label for="proscenium-hud-horizonY">${loc("PROSCENIUM.SceneConfig.PlanesY.Far")}</label>
-            <input type="number" id="proscenium-hud-horizonY" data-field="horizonY" step="0.01" value="${this.#draft.horizonY}" />
+            <input type="number" id="proscenium-hud-horizonY" data-field="horizonY" min="${PLANE_Y_MIN}" max="${PLANE_Y_MAX}" step="0.01" value="${this.#draft.horizonY}" />
           </div>
           <div class="proscenium-calibration-hud__field">
             <label for="proscenium-hud-foregroundY">${loc("PROSCENIUM.SceneConfig.PlanesY.Near")}</label>
-            <input type="number" id="proscenium-hud-foregroundY" data-field="foregroundY" step="0.01" value="${this.#draft.foregroundY}" />
+            <input type="number" id="proscenium-hud-foregroundY" data-field="foregroundY" min="${PLANE_Y_MIN}" max="${PLANE_Y_MAX}" step="0.01" value="${this.#draft.foregroundY}" />
           </div>
         </div>
       </details>
 
       <div class="proscenium-calibration-hud__actions">
+        <button type="button" data-action="center-standins" data-tooltip="${loc("PROSCENIUM.Canvas.ResetStandIns")}" aria-label="${loc("PROSCENIUM.Canvas.ResetStandIns")}">
+          <i class="fa-solid fa-crosshairs" inert></i>
+        </button>
         <button type="button" data-action="cancel">${loc("PROSCENIUM.Canvas.Cancel")}</button>
         <button type="button" class="primary" data-action="confirm">
           <i class="fa-solid fa-check" inert></i>
@@ -486,12 +553,12 @@ class DepthCalibrationSession {
         this.#draft.curve = this.#draft.depthStrength <= 0 ? CURVE_TYPES.LINEAR : CURVE_TYPES.PERSPECTIVE;
         this.#growthEdited = true;
       } else if ( field === "horizonY" || field === "foregroundY" ) {
-        this.#draft[field] = roundTo(clampNumber(num, -2, 3), 4);
+        this.#draft[field] = roundTo(clampNumber(num, PLANE_Y_MIN, PLANE_Y_MAX), 4);
       }
       this.#redrawAll();
     });
 
-    // Bind +/- scale nudge buttons
+    // Bind +/- scale nudge & action buttons
     hud.addEventListener("click", event => {
       const nudgeBtn = event.target.closest("button[data-nudge]");
       if ( nudgeBtn && this.#draft ) {
@@ -504,15 +571,21 @@ class DepthCalibrationSession {
 
       const actionBtn = event.target.closest("button[data-action]");
       if ( !actionBtn ) return;
-      if ( actionBtn.dataset.action === "cancel" ) this.close({ restoreSheet: true });
-      else if ( actionBtn.dataset.action === "confirm" ) this.#confirm();
+      if ( actionBtn.dataset.action === "center-standins" ) {
+        this.#resetStandInPositions();
+        this.#redrawAll();
+      } else if ( actionBtn.dataset.action === "cancel" ) {
+        this.close({ restoreSheet: true });
+      } else if ( actionBtn.dataset.action === "confirm" ) {
+        this.#confirm();
+      }
     });
 
     document.body.appendChild(hud);
     this.#hud = hud;
   }
 
-  #syncHudInputs() {
+  #syncHudInputs(planesAveraged) {
     if ( !this.#hud || !this.#draft ) return;
     const setVal = (field, value) => {
       const el = this.#hud.querySelector(`[data-field="${field}"]`);
@@ -529,21 +602,23 @@ class DepthCalibrationSession {
     if ( growthReadout ) growthReadout.textContent = displayGrowth.toFixed(1);
 
     const warning = this.#hud.querySelector("[data-warning]");
-    if ( warning ) {
-      warning.hidden = Math.abs(this.#draft.foregroundY - this.#draft.horizonY) >= 0.005;
-    }
+    if ( warning ) warning.hidden = !planesAveraged;
   }
 
   #redrawAll() {
     if ( !this.#active || !this.#graphics || !this.#draft || !canvas?.ready ) return;
-    this.#syncHudInputs();
 
     const dims = canvas.dimensions;
     const uiScale = Math.max(1, Number(dims?.uiScale ?? 1));
-    const gridW = Math.max(20, Number(this.#scene?.grid?.sizeX ?? this.#scene?.grid?.size ?? 100));
-    const gridH = Math.max(20, Number(this.#scene?.grid?.sizeY ?? this.#scene?.grid?.size ?? 100));
+    const zoom = Math.max(0.15, Number(canvas.stage?.scale?.x ?? 1));
+    const isGridless = this.#scene?.grid?.type === (globalThis.CONST?.GRID_TYPES?.GRIDLESS ?? 0);
+    const scalingTarget = resolveEffectiveScalingTarget(this.#draft.scalingMode, isGridless);
 
     const { horizonPx, foregroundPx, sceneTop, sceneHeight } = resolveDepthLinesPixels(this.#draft, dims);
+    const bandHeight = Math.abs(foregroundPx - horizonPx);
+    const planesAveraged = bandHeight < 1;
+    this.#syncHudInputs(planesAveraged);
+
     const left = dims.sceneX ?? 0;
     const width = dims.sceneWidth ?? dims.width;
     const right = left + width;
@@ -554,7 +629,6 @@ class DepthCalibrationSession {
 
     // Subtle shaded depth band between Far and Near planes
     const bandTop = Math.min(horizonPx, foregroundPx);
-    const bandHeight = Math.abs(foregroundPx - horizonPx);
     if ( bandHeight > 1 ) {
       g.beginFill(COLOR_FAR, 0.05);
       g.drawRect(left, bandTop, width, bandHeight);
@@ -564,8 +638,8 @@ class DepthCalibrationSession {
     // Read-only halfway (50%) indicator showing Growth curve effect live
     const midY = (horizonPx + foregroundPx) / 2;
     const midScale = computeScaleAtY(midY, this.#draft, dims).scale;
-    const coincident = bandHeight < (40 * uiScale);
-    if ( !coincident ) {
+    const handlesClose = bandHeight < (40 * uiScale);
+    if ( !handlesClose ) {
       this.#drawDashedLine(g, left, midY, right, midY, COLOR_MID, 0.45, 1.5 * uiScale, 10 * uiScale, 10 * uiScale);
       const midText = game.i18n.localize("PROSCENIUM.Canvas.MidLabel");
       this.#midLabel.visible = true;
@@ -583,6 +657,8 @@ class DepthCalibrationSession {
     // 1. Far & Near slidable 1x1 reference tokens (locked vertically to their plane)
     const farDisplayScale = computeScaleAtY(horizonPx, this.#draft, dims).scale;
     const nearDisplayScale = computeScaleAtY(foregroundPx, this.#draft, dims).scale;
+    const farSize = computeReferencePixelSize(this.#scene, farDisplayScale, scalingTarget);
+    const nearSize = computeReferencePixelSize(this.#scene, nearDisplayScale, scalingTarget);
     const farRefPxX = left + (this.#farRefX * width);
     const nearRefPxX = left + (this.#nearRefX * width);
     const refCaption = game.i18n.localize("PROSCENIUM.Canvas.RefCaption");
@@ -591,46 +667,51 @@ class DepthCalibrationSession {
       this.#farRef,
       farRefPxX,
       horizonPx,
-      gridW * farDisplayScale,
-      gridH * farDisplayScale,
+      farSize.widthPx,
+      farSize.heightPx,
       `${refCaption} (${farDisplayScale.toFixed(2)}×)`,
-      uiScale
+      uiScale,
+      zoom
     );
 
     this.#updateStandInToken(
       this.#nearRef,
       nearRefPxX,
       foregroundPx,
-      gridW * nearDisplayScale,
-      gridH * nearDisplayScale,
+      nearSize.widthPx,
+      nearSize.heightPx,
       `${refCaption} (${nearDisplayScale.toFixed(2)}×)`,
-      uiScale
+      uiScale,
+      zoom
     );
 
-    // 2. 3rd free-roaming Test Token (scales live anywhere on canvas, including Depth Zones)
+    // 2. 3rd free-roaming Test Token (scales live anywhere on canvas, matching active level elevation & Depth Zones)
     const probePxX = left + (this.#probeX * width);
     const probePxY = sceneTop + (this.#probeY * sceneHeight);
+    const probeElevation = Number(canvas.level?.elevation?.base ?? 0);
     const probeResolved = resolveScaleAtAnchor(
       this.#scene,
       { x: probePxX, y: probePxY },
-      0,
+      probeElevation,
       canvas.level?.id ?? null,
       this.#draft
     );
+    const probeSize = computeReferencePixelSize(this.#scene, probeResolved.scale, scalingTarget);
     const probeTitle = game.i18n.localize("PROSCENIUM.Canvas.ProbeLabel");
     const zoneTag = probeResolved.zone ? ` [${game.i18n.localize("PROSCENIUM.Canvas.ProbeZoneTag")}]` : "";
     this.#updateStandInToken(
       this.#probeRef,
       probePxX,
       probePxY,
-      gridW * probeResolved.scale,
-      gridH * probeResolved.scale,
+      probeSize.widthPx,
+      probeSize.heightPx,
       `${probeTitle} — ${probeResolved.scale.toFixed(2)}×${zoneTag}`,
-      uiScale
+      uiScale,
+      zoom
     );
 
-    // Separate plane grab handles horizontally if planes overlap closely
-    const handleOffset = coincident ? (135 * uiScale) : 0;
+    // Separate plane grab handles horizontally if planes are close
+    const handleOffset = handlesClose ? (135 * uiScale) : 0;
     const farText = game.i18n.localize("PROSCENIUM.Canvas.FarLabel");
     const nearText = game.i18n.localize("PROSCENIUM.Canvas.NearLabel");
 
@@ -643,10 +724,11 @@ class DepthCalibrationSession {
     this.#nearHandle._label.text = `${nearText} — ${nearDisplayScale.toFixed(2)}×`;
   }
 
-  #updateStandInToken(token, x, y, w, h, labelText, uiScale) {
+  #updateStandInToken(token, x, y, w, h, labelText, uiScale, zoom) {
     if ( !token ) return;
     const isFeet = this.#draft?.anchorMode === ANCHOR_MODES.FEET;
     const topY = isFeet ? -h : -(h / 2);
+    const bottomY = topY + h;
     const centerY = topY + (h / 2);
     const halfW = w / 2;
     const color = token._color;
@@ -676,15 +758,17 @@ class DepthCalibrationSession {
     g.drawCircle(0, 0, Math.max(3, 3.5 * uiScale));
     g.endFill();
 
-    // Ensure comfortable grab hitArea even when scaled very small
-    const hitW = Math.max(w, 40 * uiScale);
-    const hitH = Math.max(h, 40 * uiScale);
-    const hitTop = isFeet ? -hitH : -(hitH / 2);
-    token.hitArea = new PIXI.Rectangle(-(hitW / 2), hitTop, hitW, hitH);
-
+    const labelY = bottomY + (5 * uiScale);
     token._label.text = labelText;
     token._label.style.fontSize = Math.round(11 * uiScale);
-    token._label.position.set(0, (isFeet ? 0 : (h / 2)) + (5 * uiScale));
+    token._label.position.set(0, labelY);
+
+    // Zoom-compensated hitArea that also covers the caption so tiny/zoomed-out tokens stay easy to grab
+    const minScreenHit = 44 / zoom;
+    const hitW = Math.max(w, 40 * uiScale, minScreenHit, token._label.width + (12 * uiScale));
+    const hitTop = Math.min(topY, -(minScreenHit / 2));
+    const hitBottom = Math.max(bottomY, labelY + token._label.height + (4 * uiScale), minScreenHit / 2);
+    token.hitArea = new PIXI.Rectangle(-(hitW / 2), hitTop, hitW, hitBottom - hitTop);
   }
 
   #drawDashedLine(graphics, x1, y1, x2, y2, color, alpha, thickness, dash, gap) {
