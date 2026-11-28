@@ -1,9 +1,7 @@
 {
   "PROSCENIUM": {
-    "Title": "Proscenium",
     "Controls": {
-      "DepthGuides": "Proscenium: Calibrate Depth on Canvas",
-      "ToggleDepthGuidesHint": "Open interactive canvas calibration to position Far and Near depth planes"
+      "DepthGuides": "Proscenium: Calibrate Depth on Canvas"
     },
     "Canvas": {
       "FarLabel": "Far (Back)",

@@ -1,9 +1,7 @@
 {
   "PROSCENIUM": {
-    "Title": "Proscenium",
     "Controls": {
-      "DepthGuides": "Proscenium: Calibrar Profundidade no Canvas",
-      "ToggleDepthGuidesHint": "Abre a calibração interativa no canvas para posicionar os planos de Fundo e Frente"
+      "DepthGuides": "Proscenium: Calibrar Profundidade no Canvas"
     },
     "Canvas": {
       "FarLabel": "Fundo (Longe)",
