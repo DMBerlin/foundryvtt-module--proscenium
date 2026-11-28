@@ -142,16 +142,9 @@ Hooks.on("getSceneControlButtons", controls => {
     icon: "fa-solid fa-ruler-vertical",
     order: 98,
     button: true,
-    visible: game.user.isGM,
     onChange: () => openDirectCalibration()
   };
-
-  if ( Array.isArray(controls) ) {
-    const tokens = controls.find(c => c.name === "tokens");
-    if ( tokens ) tokens.tools.push(toolDef);
-  } else if ( controls?.tokens?.tools ) {
-    controls.tokens.tools["proscenium-calibrate"] = toolDef;
-  }
+  if ( controls?.tokens?.tools ) controls.tokens.tools[toolDef.name] = toolDef;
 });
 
 // Dismiss direct calibration if the GM switches away from the Tokens control layer
