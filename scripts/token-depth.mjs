@@ -213,7 +213,12 @@ export function createTransformContext(tokenDoc, scene = tokenDoc.parent, config
     config,
     grid,
     scalingTarget: resolveEffectiveScalingTarget(config.scalingMode, grid.isGridless),
-    getPixelSize: (w, h) => getPixelSizeForDimensions(tokenDoc, w, h, grid)
+    getPixelSize: (w, h) => getPixelSizeForDimensions(tokenDoc, w, h, grid),
+    getCenterPoint: ({ x, y, width, height }) => {
+      if ( typeof tokenDoc.getCenterPoint === "function" ) return tokenDoc.getCenterPoint({ x, y, width, height });
+      const { widthPx, heightPx } = getPixelSizeForDimensions(tokenDoc, width, height, grid);
+      return { x: x + (widthPx / 2), y: y + (heightPx / 2) };
+    }
   };
 }
 
@@ -335,13 +340,13 @@ function sameFootprint(a, b) {
 }
 
 /**
- * Pixel center of a grid-unit placement, which is the pivot the core segments movement along.
+ * Pixel center of a grid-unit placement, which is the pivot the core segments movement along
+ * (`TokenDocument#getMovementOrigin` -> `getCenterPoint`, including hexagonal shapes).
  * @param {ReturnType<typeof createTransformContext>} ctx
  * @param {{x: number, y: number, width: number, height: number}} placement
  */
-function getPlacementCenter(ctx, { x, y, width, height }) {
-  const { widthPx, heightPx } = ctx.getPixelSize(width, height);
-  return { x: x + (widthPx / 2), y: y + (heightPx / 2) };
+function getPlacementCenter(ctx, placement) {
+  return ctx.getCenterPoint(placement);
 }
 
 /**
@@ -355,7 +360,8 @@ function getPlacementCenter(ctx, { x, y, width, height }) {
  */
 function isWithinFinalSegment(ctx, segment, placement) {
   if ( !segment ) return true;
-  const { from, to } = segment;
+  const { from, to, end } = segment;
+  if ( (Math.round(placement.x) === end.x) && (Math.round(placement.y) === end.y) ) return true;
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const length = Math.hypot(dx, dy);
@@ -761,7 +767,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   }
 
   if ( !positionChanged && !dimensionEdited ) return null;
-  return { kind: "perspective", ctx, base, originalBase, dimensionEdited, target, finalSegment };
+  return { kind: "perspective", ctx, options, base, originalBase, dimensionEdited, target, finalSegment };
 }
 
 /**
@@ -783,7 +789,11 @@ function getFinalSegment(ctx, tokenDoc, waypoints) {
       height: wp.height ?? previous.height
     };
   }
-  return { from: getPlacementCenter(ctx, from), to: getPlacementCenter(ctx, previous) };
+  return {
+    from: getPlacementCenter(ctx, from),
+    to: getPlacementCenter(ctx, previous),
+    end: { x: Math.round(previous.x), y: Math.round(previous.y) }
+  };
 }
 
 /**
@@ -820,11 +830,15 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
   let base = state.base;
   const acceptedWidth = changed.width ?? src.width;
   const acceptedHeight = changed.height ?? src.height;
-  const resizeAccepted = moved && Boolean(state.target)
-    && (Math.abs(acceptedWidth - (state.target.width ?? src.width)) < DIMENSION_EPSILON)
-    && (Math.abs(acceptedHeight - (state.target.height ?? src.height)) < DIMENSION_EPSILON)
+  const move = state.options?._movement?.[tokenDoc.id];
+  // Explicit waypoints the core has not executed yet: more than the final one means it stopped earlier
+  const pendingCount = move?.pending?.waypoints?.filter(w => !w.intermediate).length;
+  const reachedFinalSegment = (pendingCount === 0) || ((pendingCount ?? 1) === 1
     && isWithinFinalSegment(state.ctx, state.finalSegment,
-      { x: changed.x ?? src.x, y: changed.y ?? src.y, width: acceptedWidth, height: acceptedHeight });
+      { x: changed.x ?? src.x, y: changed.y ?? src.y, width: acceptedWidth, height: acceptedHeight }));
+  const resizeAccepted = moved && Boolean(state.target) && reachedFinalSegment
+    && (Math.abs(acceptedWidth - (state.target.width ?? src.width)) < DIMENSION_EPSILON)
+    && (Math.abs(acceptedHeight - (state.target.height ?? src.height)) < DIMENSION_EPSILON);
 
   // A resize the core refused or did not reach must not leave a rescaled base behind
   if ( state.dimensionEdited && !resizeAccepted ) {

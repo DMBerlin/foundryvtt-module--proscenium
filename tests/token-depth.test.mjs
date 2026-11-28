@@ -401,6 +401,20 @@ test("an Undo that brings back a stored base is applied verbatim and clears a ne
   assert.equal(explicit.flags.proscenium.exclude, false);
 });
 
+test("a resize is not committed while explicit waypoints before the final one are still pending", () => {
+  const scene = createMockScene({ gridType: 1 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const options = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 550 }, { x: 450, y: 650 }, { x: 450, y: 750, width: 2, height: 2 }] } } };
+  const changed = {};
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  options._movement = { [doc.id]: { id: "m", pending: { waypoints: [{ x: 450, y: 650 }, { x: 450, y: 750 }] } } };
+  // An overlapping earlier leg can stop on the final segment's line with the same size; pending proves it is earlier
+  Object.assign(changed, { x: 425, y: 675, width: 2, height: 2 });
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.equal(changed.flags.proscenium.base.width, 1);
+});
+
 test("an opt-out overridden by a caller-supplied movement keeps the base and the injected entry is released", () => {
   const scene = createMockScene({ gridType: 0 });
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
