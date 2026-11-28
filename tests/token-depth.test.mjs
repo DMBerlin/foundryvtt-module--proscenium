@@ -381,6 +381,25 @@ test("a stop at an earlier waypoint that happens to share the requested size doe
   assert.equal(changed.texture.scaleX, 1);
 });
 
+test("an Undo that brings back a stored base is applied verbatim and clears a nested opt-out", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 150, width: 1, height: 1, flags: { proscenium: { exclude: true } } });
+  // Core history snapshot of the opt-out: the old scaled footprint and base, without an `exclude` deletion
+  const snapshot = { x: 475, y: 175, width: 0.5, height: 0.5, sort: 3, texture: { scaleX: 1, scaleY: 1 }, flags: { proscenium: { base } } };
+  const changed = structuredClone(snapshot);
+  assert.equal(prepareTokenPerspectiveUpdate(doc, changed, { isUndo: true }), null);
+  assert.deepEqual(changed.flags.proscenium.base, base);
+  assert.equal(changed.x, 475);
+  assert.equal(changed.width, 0.5);
+  assert.equal("exclude" in changed.flags.proscenium, true);
+
+  // A snapshot that names the previous `exclude` value is left as recorded
+  const explicit = { ...structuredClone(snapshot), flags: { proscenium: { base, exclude: false } } };
+  prepareTokenPerspectiveUpdate(doc, explicit, { isUndo: true });
+  assert.equal(explicit.flags.proscenium.exclude, false);
+});
+
 test("repeated entries for the same token in one batch each get their own perspective state", () => {
   const scene = createMockScene({ gridType: 1 });
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };

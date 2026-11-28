@@ -528,6 +528,18 @@ function restoreExcludedTokenUpdate(tokenDoc, changed, options) {
 }
 
 /**
+ * Whether an Undo replays a history snapshot that brings back a stored base. Such a snapshot already holds the
+ * exact geometry, texture scale, sort, and base the token had, so it must be applied verbatim.
+ * @param {object} changed
+ * @param {object} options
+ */
+function isBaseRestoringUndo(changed, options) {
+  if ( !options.isUndo ) return false;
+  const restoredBase = changed.flags?.[MODULE_ID]?.base ?? changed[`flags.${MODULE_ID}.base`];
+  return Boolean(restoredBase) && (typeof restoredBase === "object") && Number.isFinite(restoredBase.width);
+}
+
+/**
  * Phase 1 of the Proscenium update pipeline, run BEFORE the core `TokenDocument#_preUpdate`.
  * Rewrites waypoints and explicit dimensions so Foundry v14 pathfinding, wall constraints, measurements,
  * movement history, and waypoint animations all operate on perspective-adjusted coordinates.
@@ -546,6 +558,14 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   preparedChanges.add(changed);
 
   const flagChanges = changed.flags?.[MODULE_ID];
+  if ( isBaseRestoringUndo(changed, options) ) {
+    // A stored base and an opt-out never coexist: the core only records flag deletions per namespace, so an
+    // opt-out that set `exclude` on a token without it is not reverted by the replayed snapshot.
+    if ( isTokenExcluded(tokenDoc) && !(flagChanges && ("exclude" in flagChanges)) ) {
+      setNestedProperty(changed, `flags.${MODULE_ID}.exclude`, createForcedDeletion());
+    }
+    return null;
+  }
   const wasExcluded = isTokenExcluded(tokenDoc);
   const willBeExcluded = (flagChanges && ("exclude" in flagChanges)) ? flagChanges.exclude === true : wasExcluded;
   if ( willBeExcluded ) {
