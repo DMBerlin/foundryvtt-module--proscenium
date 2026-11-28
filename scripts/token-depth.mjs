@@ -315,15 +315,17 @@ function createForcedDeletion() {
  * Displacement teleports (no walls, no path, no region checkpoints along the way), so the core either
  * applies the restored footprint as a whole or vetoes it as a whole; it can never stop halfway.
  * An existing movement request for the token is left untouched.
+ * @returns {object|null} The injected movement entry, or null when the caller already supplied one
  * @param {object} options
  * @param {string} tokenId
  * @param {{x: number, y: number, width: number, height: number}} fields
  */
 function requestDisplacement(options, tokenId, { x, y, width, height }) {
   options.movement ??= {};
-  if ( options.movement[tokenId] ) return false;
-  options.movement[tokenId] = { waypoints: [{ x, y, width, height, action: "displace" }] };
-  return true;
+  if ( options.movement[tokenId] ) return null;
+  const entry = { waypoints: [{ x, y, width, height, action: "displace" }] };
+  options.movement[tokenId] = entry;
+  return entry;
 }
 
 /**
@@ -334,16 +336,17 @@ function requestDisplacement(options, tokenId, { x, y, width, height }) {
  * @param {ReturnType<typeof prepareTokenPerspectiveUpdate>} state
  */
 export function releaseInjectedMovement(options, tokenId, state) {
-  if ( state?.injectedMovement ) delete options?.movement?.[tokenId];
+  const entry = state?.injectedMovement;
+  if ( entry && (options?.movement?.[tokenId] === entry) ) delete options.movement[tokenId];
 }
 
 /**
- * Whether an accepted geometry matches an expected one within rounding tolerance.
+ * Whether an accepted geometry is exactly an expected displacement target (the core rounds x/y to integers).
  * @param {{x: number, y: number, width: number, height: number}} a
  * @param {{x: number, y: number, width: number, height: number}} b
  */
 function sameFootprint(a, b) {
-  return (Math.abs(a.x - b.x) <= POSITION_TOLERANCE_PX) && (Math.abs(a.y - b.y) <= POSITION_TOLERANCE_PX)
+  return (Math.round(a.x) === Math.round(b.x)) && (Math.round(a.y) === Math.round(b.y))
     && (Math.abs(a.width - b.width) < DIMENSION_EPSILON) && (Math.abs(a.height - b.height) < DIMENSION_EPSILON);
 }
 
@@ -547,7 +550,7 @@ function restoreExcludedTokenUpdate(tokenDoc, changed, options) {
     height: changed.height ?? src.height
   };
   const restored = computeRestoreFields(ctx, placement, getBaseTokenMetrics(tokenDoc));
-  let injectedMovement = false;
+  let injectedMovement = null;
   if (
     restored.x !== placement.x || restored.y !== placement.y
     || restored.width !== placement.width || restored.height !== placement.height
@@ -562,18 +565,25 @@ function restoreExcludedTokenUpdate(tokenDoc, changed, options) {
   setNestedProperty(changed, "texture.scaleY", restored.texture.scaleY);
   changed.sort = restored.sort;
   setNestedProperty(changed, `flags.${MODULE_ID}.base`, createForcedDeletion());
-  return createRestoreState(changed, injectedMovement);
+  return createRestoreState(tokenDoc, changed, { injectedMovement });
 }
 
 /**
- * Build the reconcile state of a restore: the footprint it must land on for the base to be released.
- * @param {object} changed
- * @param {boolean} [injectedMovement]
+ * Build the reconcile state of a restore: the footprint it must land on for its flag changes to be kept.
+ * @param {TokenDocument} tokenDoc
+ * @param {object} geometry  The requested geometry; omitted fields keep their source values
+ * @param {{injectedMovement?: object|null}} [options]
  */
-function createRestoreState(changed, injectedMovement = false) {
-  const requiresGeometry = ["x", "y", "width", "height"].some(k => k in changed);
+function createRestoreState(tokenDoc, geometry, { injectedMovement = null } = {}) {
+  const src = tokenDoc._source;
+  const requiresGeometry = ["x", "y", "width", "height"].some(k => k in geometry);
   const expected = requiresGeometry
-    ? { x: changed.x, y: changed.y, width: changed.width, height: changed.height }
+    ? {
+      x: geometry.x ?? src.x,
+      y: geometry.y ?? src.y,
+      width: geometry.width ?? src.width,
+      height: geometry.height ?? src.height
+    }
     : null;
   return { kind: "restore", requiresGeometry, expected, injectedMovement };
 }
@@ -656,7 +666,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   if ( !options || preparedChanges.has(changed) ) return null;
   if ( options.prosceniumSkip ) {
     // Scene resets are atomic displacements; remember whether this entry depends on its footprint
-    return options.prosceniumRestore ? createRestoreState(changed) : null;
+    return options.prosceniumRestore ? createRestoreState(tokenDoc, changed) : null;
   }
   preparedChanges.add(changed);
 
@@ -1019,13 +1029,13 @@ export function applyPreviewPerspective(token, flags) {
  * @param {object[]} updates
  * @param {number} duration
  * @param {object} [extraOptions]  Additional update options merged over {@link SCENE_SYNC_OPTIONS}
- * @returns {Promise<number>} Number of tokens the server actually updated
+ * @returns {Promise<TokenDocument[]>} The tokens the server actually updated
  */
 async function commitSceneTokenUpdates(scene, updates, duration, extraOptions = {}) {
-  if ( !updates.length ) return 0;
+  if ( !updates.length ) return [];
   const options = { ...SCENE_SYNC_OPTIONS, animation: { duration }, ...extraOptions };
   const updated = await scene.updateEmbeddedDocuments("Token", updates, options);
-  return Array.isArray(updated) ? updated.length : 0;
+  return Array.isArray(updated) ? updated : [];
 }
 
 /**
@@ -1071,7 +1081,7 @@ export async function recalculateSceneTokens(scene, { duration = 200, configOver
     updates.push(entryUpdate);
   }
 
-  return commitSceneTokenUpdates(scene, updates, duration);
+  return (await commitSceneTokenUpdates(scene, updates, duration)).length;
 }
 
 /**
@@ -1114,6 +1124,6 @@ export async function resetSceneTokens(scene, { duration = 200 } = {}) {
     updates.push(entryUpdate);
   }
 
-  await commitSceneTokenUpdates(scene, updates, duration, { movement, prosceniumRestore: true });
-  return updates.filter(({ _id }) => !scene.tokens.get(_id)?.getFlag?.(MODULE_ID, "base")).length;
+  const updated = await commitSceneTokenUpdates(scene, updates, duration, { movement, prosceniumRestore: true });
+  return updated.filter(doc => !doc.getFlag?.(MODULE_ID, "base")).length;
 }
