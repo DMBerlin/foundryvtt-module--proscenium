@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in Proscenium is not working as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! Please check that the problem still happens with **only Proscenium enabled**. Foundry's **Find the Culprit** tool can help.
+  - type: input
+    id: foundry
+    attributes:
+      label: Foundry VTT build
+      placeholder: "14.370"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Proscenium version
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Game system and version
+      placeholder: "dnd5e 5.x, pf2e 7.x, ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: grid
+    attributes:
+      label: Scene grid
+      options: [Gridless, Square, Hexagonal]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Enable Proscenium on a scene\n2. Move a token...\n3. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: console
+    attributes:
+      label: Console errors (F12)
+      render: text
+  - type: input
+    id: modules
+    attributes:
+      label: Other active modules (if any)
