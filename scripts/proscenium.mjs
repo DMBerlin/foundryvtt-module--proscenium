@@ -96,10 +96,10 @@ Hooks.once("i18nInit", () => {
 
       /** @override */
       async _preUpdate(changed, options, user) {
-        prepareTokenPerspectiveUpdate(this, changed, options);
+        const state = prepareTokenPerspectiveUpdate(this, changed, options);
         const allowed = await super._preUpdate(changed, options, user);
         if ( allowed === false ) return false;
-        reconcileTokenPerspectiveUpdate(this, changed, options);
+        reconcileTokenPerspectiveUpdate(this, changed, state);
         return allowed;
       }
     }

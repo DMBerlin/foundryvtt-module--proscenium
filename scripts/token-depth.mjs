@@ -16,12 +16,14 @@ const DEPTH_ZONE_TYPE = `${MODULE_ID}.depthZone`;
 const FALLBACK_MOVEMENT_FIELDS = Object.freeze(["x", "y", "elevation", "width", "height", "depth", "shape", "level"]);
 
 /**
- * Per-operation bookkeeping shared between the pre-core and post-core phases of `TokenDocument#_preUpdate`.
- * Keyed by the update `options` object, which is shared by every document in a batch and is never
- * serialized, so nothing here leaks into the socket payload.
- * @type {WeakMap<object, Map<string, object>>}
+ * `changed` objects already rewritten by {@link prepareTokenPerspectiveUpdate}, so a re-entrant call
+ * on the same update entry never applies perspective twice.
+ * @type {WeakSet<object>}
  */
-const pendingUpdates = new WeakMap();
+const preparedChanges = new WeakSet();
+
+/** Tolerance when comparing grid-unit dimensions accepted by the core against the requested ones. */
+const DIMENSION_EPSILON = 1e-6;
 
 /** Batch update options used for every Proscenium-originated scene sync. */
 const SCENE_SYNC_OPTIONS = Object.freeze({
@@ -450,6 +452,27 @@ function restoreExcludedTokenUpdate(tokenDoc, changed) {
   setNestedProperty(changed, "texture.scaleY", restored.texture.scaleY);
   changed.sort = restored.sort;
   setNestedProperty(changed, `flags.${MODULE_ID}.base`, createForcedDeletion());
+  return { kind: "exclude", restored, requiresGeometry: "width" in changed };
+}
+
+/**
+ * Cancel an opt-out whose restored footprint the core refused to apply, keeping the stored base
+ * so the token's original size is never lost.
+ * @param {TokenDocument} tokenDoc
+ * @param {object} changed
+ */
+function revertExclusionTransition(tokenDoc, changed) {
+  const flags = changed.flags?.[MODULE_ID];
+  if ( flags ) {
+    delete flags.exclude;
+    delete flags.base;
+  }
+  if ( changed.texture ) {
+    delete changed.texture.scaleX;
+    delete changed.texture.scaleY;
+  }
+  delete changed.sort;
+  console.warn(`${MODULE_ID} | Opt-out of Token [${tokenDoc.id}] was cancelled because its movement was rejected.`);
 }
 
 /**
@@ -463,21 +486,20 @@ function restoreExcludedTokenUpdate(tokenDoc, changed) {
  * @param {object} options
  */
 export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
-  if ( !options || options.prosceniumSkip ) return;
-  let pending = pendingUpdates.get(options);
-  if ( pending?.has(tokenDoc.id) ) return;
+  if ( !options || options.prosceniumSkip || preparedChanges.has(changed) ) return null;
+  preparedChanges.add(changed);
 
   const flagChanges = changed.flags?.[MODULE_ID];
   const wasExcluded = isTokenExcluded(tokenDoc);
   const willBeExcluded = (flagChanges && ("exclude" in flagChanges)) ? flagChanges.exclude === true : wasExcluded;
   if ( willBeExcluded ) {
-    if ( !wasExcluded && tokenDoc.getFlag?.(MODULE_ID, "base") ) restoreExcludedTokenUpdate(tokenDoc, changed);
-    return;
+    if ( !wasExcluded && tokenDoc.getFlag?.(MODULE_ID, "base") ) return restoreExcludedTokenUpdate(tokenDoc, changed);
+    return null;
   }
 
   const scene = tokenDoc.parent;
   const config = getSceneConfig(scene);
-  if ( !config.enabled ) return;
+  if ( !config.enabled ) return null;
 
   const ctx = createTransformContext(tokenDoc, scene, config);
   const { scalingTarget } = ctx;
@@ -566,13 +588,18 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }
 
-  if ( !positionChanged && !dimensionEdited && !textureScaleEdited ) return;
+  if ( !positionChanged && !dimensionEdited && !textureScaleEdited ) return null;
 
   let finalTransform = null;
+  let target = null;
   if ( hasWaypoints ) {
-    for ( const wp of movementEntry.waypoints ) {
+    const lastIndex = movementEntry.waypoints.length - 1;
+    for ( const [i, wp] of movementEntry.waypoints.entries() ) {
+      // A resize belongs to the final waypoint only; earlier checkpoints keep the original base so a
+      // movement the core splits or truncates never commits the unaccepted size.
+      const wpBase = (waypointDimEdited && (i < lastIndex)) ? originalBase : base;
       // On resize waypoints, use the pre-resize _source width/height to preserve the token's anchor (especially feet)
-      finalTransform = computeTokenTransformAt(ctx, base, {
+      finalTransform = computeTokenTransformAt(ctx, wpBase, {
         x: wp.x ?? tokenDoc._source.x,
         y: wp.y ?? tokenDoc._source.y,
         width: waypointDimEdited ? tokenDoc._source.width : (wp.width ?? tokenDoc._source.width),
@@ -587,6 +614,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
         wp.height = finalTransform.height;
       }
     }
+    target = { width: lastWaypoint.width, height: lastWaypoint.height };
   } else {
     // Use pre-resize _source dimensions when resizing so feet/center anchor remains pinned
     finalTransform = computeTokenTransformAt(ctx, base, {
@@ -605,6 +633,7 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
       changed.width = finalTransform.width;
       changed.height = finalTransform.height;
     }
+    target = { width: changed.width, height: changed.height };
   }
 
   setNestedProperty(changed, "texture.scaleX", finalTransform.scaleX);
@@ -616,38 +645,40 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
     options.animation = { ...(options.animation ?? {}), linkToMovement: true };
   }
 
-  if ( !pending ) {
-    pending = new Map();
-    pendingUpdates.set(options, pending);
-  }
-  pending.set(tokenDoc.id, {
-    ctx,
-    base,
-    originalBase,
-    dimensionEdited,
-    affectsPlacement: positionChanged || dimensionEdited
-  });
+  if ( !positionChanged && !dimensionEdited ) return null;
+  return { kind: "perspective", ctx, base, originalBase, dimensionEdited, target };
 }
 
 /**
  * Phase 2 of the Proscenium update pipeline, run AFTER the core `TokenDocument#_preUpdate`.
- * The core may truncate a move at a wall, keep it as a planned (unexecuted) move, or drop it entirely.
- * Texture scale and sort are recomputed from the placement the core actually accepted, so the token
- * never persists perspective for a destination it did not reach.
+ * The core may truncate a move at a wall or region checkpoint, keep it as a planned (unexecuted) move,
+ * or drop it entirely. Texture scale and sort are recomputed from the placement the core actually accepted,
+ * so the token never persists perspective (or a resized base) for a destination it did not reach.
  * @param {TokenDocument} tokenDoc
  * @param {object} changed
- * @param {object} options
+ * @param {ReturnType<typeof prepareTokenPerspectiveUpdate>} state  The value returned by the prepare phase
  */
-export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, options) {
-  const state = options ? pendingUpdates.get(options)?.get(tokenDoc.id) : undefined;
-  if ( !state?.affectsPlacement ) return;
-
+export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
+  if ( !state ) return;
   const src = tokenDoc._source;
   const moved = getMovementFields().some(k => k in changed);
-  let base = state.base;
 
-  // A resize the core refused to apply must not leave a rescaled base behind
-  if ( state.dimensionEdited && !moved ) {
+  if ( state.kind === "exclude" ) {
+    const { restored } = state;
+    const accepted = !state.requiresGeometry || ["x", "y", "width", "height"].every(k => changed[k] === restored[k]);
+    if ( !accepted ) revertExclusionTransition(tokenDoc, changed);
+    return;
+  }
+
+  let base = state.base;
+  const acceptedWidth = changed.width ?? src.width;
+  const acceptedHeight = changed.height ?? src.height;
+  const resizeAccepted = moved && Boolean(state.target)
+    && (Math.abs(acceptedWidth - (state.target.width ?? src.width)) < DIMENSION_EPSILON)
+    && (Math.abs(acceptedHeight - (state.target.height ?? src.height)) < DIMENSION_EPSILON);
+
+  // A resize the core refused or did not reach must not leave a rescaled base behind
+  if ( state.dimensionEdited && !resizeAccepted ) {
     base = { ...base, width: state.originalBase.width, height: state.originalBase.height };
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }
