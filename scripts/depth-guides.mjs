@@ -72,6 +72,8 @@ class DepthCalibrationSession {
   #active = false;
   #scene = null;
   #ownerSheet = null;
+  /** @type {Promise<void>} Tail of the owner sheet's queued minimize/maximize transitions */
+  #sheetTransition = Promise.resolve();
   #onApply = null;
   #initial = null;
   #draft = null;
@@ -161,7 +163,8 @@ class DepthCalibrationSession {
     this.#resetStandInPositions();
 
     if ( this.#ownerSheet && typeof this.#ownerSheet.minimize === "function" ) {
-      this.#ownerSheet.minimize();
+      const sheet = this.#ownerSheet;
+      this.#queueSheetTransition(() => sheet.minimize());
     }
 
     this.#buildCanvasOverlay();
@@ -257,13 +260,27 @@ class DepthCalibrationSession {
     this.#saving = false;
 
     if ( sheetToRestore && typeof sheetToRestore.maximize === "function" ) {
-      Promise.resolve(sheetToRestore.maximize()).then(() => {
-        if ( !focusTarget ) return;
+      this.#queueSheetTransition(() => sheetToRestore.maximize()).then(() => {
+        // A session opened in the meantime owns focus now
+        if ( !focusTarget || this.#active ) return;
         const target = focusTarget.isConnected ? focusTarget
           : sheetToRestore.element?.querySelector?.('[data-proscenium-action="calibrate"]');
         target?.focus({ preventScroll: true });
       });
     }
+  }
+
+  /**
+   * Run a sheet minimize or maximize only after the previous one has finished, since the core animates both and
+   * a maximize started during a pending minimize can be undone by it.
+   * @param {() => any} transition
+   * @returns {Promise<void>}
+   */
+  #queueSheetTransition(transition) {
+    this.#sheetTransition = this.#sheetTransition.then(transition).catch(err => {
+      console.error(`${MODULE_ID} | Sheet transition failed`, err);
+    });
+    return this.#sheetTransition;
   }
 
   /**
