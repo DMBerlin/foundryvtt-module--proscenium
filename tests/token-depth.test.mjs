@@ -739,7 +739,7 @@ test("a Whole token movement resumed without perspective replays the unscaled ge
     commitFlags(doc, changed);
     return { state, changed, waypoints: options.movement[doc.id].waypoints };
   };
-  const centerX = w => w.x + (w.width * 50);
+  const centerX = w => w.x + ((w.width ?? 1) * 50);
   const bottom = w => w.y + (w.height * 100);
 
   // Opting out where the footprint already matches the base moves nothing, so the core keeps the plan
@@ -771,6 +771,47 @@ test("a Whole token movement resumed without perspective replays the unscaled ge
   const switched = resume(artwork.doc, artwork.pending);
   assert.deepEqual([switched.waypoints[0].width, switched.waypoints[0].height], [1, 1]);
   assert.ok(switched.changed.texture.scaleX > 1);
+
+  // and a plan drawn in Artwork only gets Whole token sizes when it starts after switching to Whole token
+  const drawn = begin({ scalingMode: "texture" }, [{ x: 450, y: 650 }]);
+  assert.equal(drawn.doc.getFlag("proscenium", "pendingResize").scaled, false);
+  drawn.scene.flags.proscenium.scalingMode = "dimensions";
+  const [grown] = resume(drawn.doc, drawn.pending).waypoints;
+  assert.ok(grown.width > 1);
+  assert.ok(Math.abs(centerX(grown) - centerX(drawn.pending[0])) <= 1);
+
+  // A checkpoint after the start keeps the geometry recorded with the plan, not one recomputed with a newer anchor
+  const chained = begin({ anchorMode: "feet" }, [{ x: 450, y: 550 }, { x: 450, y: 700 }]);
+  const recorded = chained.doc.getFlag("proscenium", "pendingResize").restore.at(-1);
+  chained.scene.flags.proscenium.anchorMode = "center";
+  const started = resume(chained.doc, chained.pending);
+  const stopped = {};
+  Object.assign(stopped, started.waypoints[0]);
+  started.state.options._movement = { [chained.doc.id]: { id: "m-2", pending: { waypoints: [{ ...started.waypoints[1] }] } } };
+  reconcileTokenPerspectiveUpdate(chained.doc, stopped, started.state);
+  commitFlags(chained.doc, stopped);
+  assert.deepEqual(chained.doc.getFlag("proscenium", "pendingResize").restore, [recorded]);
+
+  // Stopping the movement drops its intent in the core's own stop update; another movement's intent stays
+  const stop = begin({}, [{ x: 450, y: 650 }]);
+  const other = {};
+  assert.equal(prepareTokenPerspectiveUpdate(stop.doc, other, { diff: false, noHook: true, _stopMovement: "x" }), null);
+  assert.equal(other.flags, undefined);
+  const stopping = {};
+  prepareTokenPerspectiveUpdate(stop.doc, stopping, { diff: false, noHook: true, _stopMovement: "m-1" });
+  commitFlags(stop.doc, stopping);
+  assert.equal(stop.doc.getFlag("proscenium", "pendingResize"), undefined);
+
+  // Ctrl+Z never replays another plan's intent; an undo movement replaces the active plan
+  const undone = begin({}, [{ x: 450, y: 650 }]);
+  const snapshot = () => ({ flags: { proscenium: { pendingResize: { movementId: "old", sizes: [], scaled: true } } } });
+  const keep = snapshot();
+  prepareTokenPerspectiveUpdate(undone.doc, keep, { isUndo: true });
+  assert.equal("pendingResize" in keep.flags.proscenium, false);
+  const replace = snapshot();
+  prepareTokenPerspectiveUpdate(undone.doc, replace, { isUndo: true,
+    movement: { [undone.doc.id]: { waypoints: [{ x: 450, y: 450, width: 1, height: 1, action: "displace" }] } } });
+  assert.equal(replace.flags.proscenium.pendingResize, null);
 });
 
 test("starting a planned resize keeps appearance edits made after planning it", () => {

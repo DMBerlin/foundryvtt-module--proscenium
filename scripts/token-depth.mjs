@@ -588,6 +588,13 @@ function prepareUndo(tokenDoc, changed, options) {
     setNestedProperty(changed, `flags.${MODULE_ID}.exclude`, createForcedDeletion());
   }
   const origin = options.movement?.[tokenDoc.id]?.waypoints?.at(-1);
+  // Planning adds no undo entry (foundry.mjs TokenLayer#storeHistory), so a snapshot's plan intent may be another plan's
+  if ( flagChanges && (Object.getPrototypeOf(flagChanges) === Object.prototype) ) delete flagChanges[PENDING_RESIZE_FLAG];
+  delete changed[`flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`];
+  if ( origin && tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG) ) {
+    // The undo movement replaces the active plan
+    setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, createForcedDeletion());
+  }
   if ( origin ) {
     // The core snapshot cannot delete a nested flag it did not see before, so stale entries are pruned here
     if ( Array.isArray(changed._movementHistory) ) pruneBaseHistory(tokenDoc, changed, changed._movementHistory);
@@ -675,18 +682,29 @@ function prepareContinuation(tokenDoc, changed, options, ctx) {
   const flagged = tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG);
   const stored = ((flagged?.movementId === movementId) && Array.isArray(flagged.sizes)) ? flagged : null;
   if ( flagged ) setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, createForcedDeletion());
-  if ( stored && (ctx.scalingTarget !== SCALING_MODES.DIMENSIONS) ) restorePendingWaypoints(tokenDoc, options, stored);
+  const wholeToken = ctx.scalingTarget === SCALING_MODES.DIMENSIONS;
+  const rescale = Boolean(stored) && (Boolean(stored.scaled) !== wholeToken);
+  if ( rescale ) restorePendingWaypoints(tokenDoc, options, stored);
   // Only the pending sizes are carried over, so appearance edits made since the plan (texture scale, sort) stay
   const originalBase = getBaseTokenMetrics(tokenDoc);
-  const waypoints = options.movement[tokenDoc.id].waypoints;
   const origin = getSourcePlacement(tokenDoc);
-  const resolved = resolveWaypoints(origin, waypoints);
   // The core resubmits only the explicit waypoints it has not finished, which are the last ones of the plan
+  const count = options.movement[tokenDoc.id].waypoints.length;
   const storedBases = stored?.sizes.map(({ width, height }) => ({ ...originalBase, width, height }));
   const bases = storedBases
-    ? [...Array(Math.max(waypoints.length - storedBases.length, 0)).fill(originalBase), ...storedBases]
-      .slice(-waypoints.length)
+    ? [...Array(Math.max(count - storedBases.length, 0)).fill(originalBase), ...storedBases].slice(-count)
     : null;
+  if ( rescale && wholeToken ) {
+    // Waypoints planned unscaled get the Whole token geometry of their spot, as a new movement would
+    const entry = options.movement[tokenDoc.id];
+    const unscaled = resolveWaypoints(origin, entry.waypoints);
+    entry.waypoints = entry.waypoints.map((wp, i) => {
+      const { x, y, width, height } = computeTokenTransformAt(ctx, bases[i], unscaled[i]);
+      return { ...wp, x, y, width, height };
+    });
+  }
+  const waypoints = options.movement[tokenDoc.id].waypoints;
+  const resolved = resolveWaypoints(origin, waypoints);
   const base = bases?.at(-1) ?? originalBase;
   if ( stored || !tokenDoc.getFlag?.(MODULE_ID, "base") ) setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
 
@@ -701,6 +719,8 @@ function prepareContinuation(tokenDoc, changed, options, ctx) {
     kind: "perspective", ctx, options, base, originalBase,
     dimensionEdited: Boolean(stored),
     target: null,
+    // The unscaled geometry recorded when the movement was planned, kept for the waypoints still to come
+    restore: stored?.restore ?? null,
     plan: bases ? createResizePlan(ctx, origin, waypoints, bases) : null
   };
 }
@@ -717,7 +737,9 @@ function unscaleContinuation(tokenDoc, changed, options) {
   const flagged = tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG);
   if ( !flagged ) return;
   setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, createForcedDeletion());
-  if ( flagged.movementId === options._movementArguments.movementId ) restorePendingWaypoints(tokenDoc, options, flagged);
+  if ( flagged.scaled && (flagged.movementId === options._movementArguments.movementId) ) {
+    restorePendingWaypoints(tokenDoc, options, flagged);
+  }
 }
 
 /**
@@ -824,6 +846,11 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   }
   preparedChanges.add(changed);
   if ( options.isUndo ) return prepareUndo(tokenDoc, changed, options);
+  if ( options._stopMovement && (tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG)?.movementId === options._stopMovement) ) {
+    // A stopped movement cannot be continued (foundry.mjs TokenDocument##stopMovement)
+    setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, createForcedDeletion());
+    return null;
+  }
   if ( options._clearMovementHistory ) {
     // Combat turns clear the core movement history and stop any planned movement (foundry.mjs Combat#clearMovementHistories)
     for ( const key of MOVEMENT_FLAGS ) {
@@ -1050,13 +1077,16 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }
 
-  if ( move?.id && outcome.pendingCount && (state.ctx.scalingTarget === SCALING_MODES.DIMENSIONS) ) {
-    // Whole token mode rewrote the waypoints still to come; keep their unscaled geometry for a start or resume
-    // that no longer applies it (the token opted out, the scene was disabled, or it switched to Artwork only)
+  const scaled = state.ctx.scalingTarget === SCALING_MODES.DIMENSIONS;
+  if ( move?.id && outcome.pendingCount && (scaled || pendingIntent || (outcome.kind === "planned")) ) {
+    // Keep the unscaled geometry of the waypoints still to come, so a start or resume can redo or undo Whole token
+    // sizing if the token opts out, the scene is disabled, or the scaling mode changes in between
     const sizes = pendingIntent?.sizes
       ?? (state.plan?.bases.slice(-outcome.pendingCount) ?? Array(outcome.pendingCount).fill(base))
         .map(({ width, height }) => ({ width, height }));
-    pendingIntent = { movementId: move.id, sizes, restore: getUnscaledPendingWaypoints(state, move, sizes) };
+    const carried = state.restore?.length >= sizes.length ? state.restore.slice(-sizes.length) : null;
+    pendingIntent = { movementId: move.id, sizes, scaled,
+      restore: carried ?? getUnscaledPendingWaypoints(state, move, sizes) };
   }
   if ( pendingIntent ) setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, pendingIntent);
   else if ( (outcome.kind !== "vetoed") && tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG) ) {
