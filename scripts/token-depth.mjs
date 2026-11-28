@@ -21,6 +21,14 @@ const FALLBACK_MOVEMENT_FIELDS = Object.freeze(["x", "y", "elevation", "width", 
  * @type {WeakSet<object>}
  */
 const preparedChanges = new WeakSet();
+/**
+ * Resize intents of movements the core split at a Region checkpoint or kept as planned, keyed by movement ID.
+ * The core resubmits the remaining (already perspective-adjusted) waypoints with that ID as
+ * `_movementArguments.movementId`, so the resize can still be committed once the final segment is reached.
+ * @type {Map<string, {base: object, originalBase: object, target: object, finalSegment: object|null}>}
+ */
+const pendingResizes = new Map();
+const MAX_PENDING_RESIZES = 100;
 
 /** Tolerance when comparing grid-unit dimensions accepted by the core against the requested ones. */
 const DIMENSION_EPSILON = 1e-6;
@@ -583,6 +591,58 @@ function isBaseRestoringUndo(changed, options) {
 }
 
 /**
+ * Prepare the continuation of a movement the core split at a Region checkpoint or executed from a plan.
+ * Its waypoints were already perspective-adjusted when first submitted, so they are not rewritten again and
+ * their sizes are not mistaken for a new resize; a resize still pending from that movement is carried over.
+ * @param {TokenDocument} tokenDoc
+ * @param {object} changed
+ * @param {object} options
+ * @param {ReturnType<typeof createTransformContext>} ctx
+ */
+function prepareContinuation(tokenDoc, changed, options, ctx) {
+  const movementId = options._movementArguments.movementId;
+  const stored = pendingResizes.get(movementId);
+  pendingResizes.delete(movementId);
+  const originalBase = stored?.originalBase ?? getBaseTokenMetrics(tokenDoc);
+  const base = stored?.base ?? originalBase;
+  if ( stored || !tokenDoc.getFlag?.(MODULE_ID, "base") ) setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
+
+  const src = tokenDoc._source;
+  const last = options.movement[tokenDoc.id].waypoints.at(-1);
+  const transform = computeTokenTransformAt(ctx, base, {
+    x: last.x ?? src.x,
+    y: last.y ?? src.y,
+    width: last.width ?? src.width,
+    height: last.height ?? src.height,
+    elevation: last.elevation ?? src.elevation ?? 0,
+    level: last.level ?? src.level ?? null
+  });
+  setNestedProperty(changed, "texture.scaleX", transform.scaleX);
+  setNestedProperty(changed, "texture.scaleY", transform.scaleY);
+  if ( ctx.config.autoSort ) changed.sort = transform.sort;
+  if ( ctx.scalingTarget === SCALING_MODES.TEXTURE ) {
+    options.animation = { ...(options.animation ?? {}), linkToMovement: true };
+  }
+  return {
+    kind: "perspective", ctx, options, base, originalBase,
+    dimensionEdited: Boolean(stored),
+    target: stored?.target ?? null,
+    finalSegment: stored?.finalSegment ?? null
+  };
+}
+
+/**
+ * Remember a resize whose final segment the core has not reached yet.
+ * @param {string} movementId
+ * @param {object} intent
+ */
+function rememberPendingResize(movementId, intent) {
+  pendingResizes.delete(movementId);
+  pendingResizes.set(movementId, intent);
+  if ( pendingResizes.size > MAX_PENDING_RESIZES ) pendingResizes.delete(pendingResizes.keys().next().value);
+}
+
+/**
  * Phase 1 of the Proscenium update pipeline, run BEFORE the core `TokenDocument#_preUpdate`.
  * Rewrites waypoints and explicit dimensions so Foundry v14 pathfinding, wall constraints, measurements,
  * movement history, and waypoint animations all operate on perspective-adjusted coordinates.
@@ -621,6 +681,9 @@ export function prepareTokenPerspectiveUpdate(tokenDoc, changed, options) {
   if ( !config.enabled ) return null;
 
   const ctx = createTransformContext(tokenDoc, scene, config);
+  if ( options._movementArguments?.continuationId && Array.isArray(options.movement?.[tokenDoc.id]?.waypoints) ) {
+    return prepareContinuation(tokenDoc, changed, options, ctx);
+  }
   const { scalingTarget } = ctx;
   const originalBase = getBaseTokenMetrics(tokenDoc);
   let base = originalBase;
@@ -842,6 +905,11 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
 
   // A resize the core refused or did not reach must not leave a rescaled base behind
   if ( state.dimensionEdited && !resizeAccepted ) {
+    if ( move?.id && pendingCount ) {
+      rememberPendingResize(move.id, {
+        base: state.base, originalBase: state.originalBase, target: state.target, finalSegment: state.finalSegment
+      });
+    }
     base = { ...base, width: state.originalBase.width, height: state.originalBase.height };
     setNestedProperty(changed, `flags.${MODULE_ID}.base`, base);
   }

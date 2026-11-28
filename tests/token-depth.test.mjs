@@ -401,6 +401,46 @@ test("an Undo that brings back a stored base is applied verbatim and clears a ne
   assert.equal(explicit.flags.proscenium.exclude, false);
 });
 
+test("a movement resumed after a Region checkpoint is not rescaled and carries its pending resize", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
+  const doc = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const options = { movement: { [doc.id]: { waypoints: [{ x: 450, y: 550 }, { x: 450, y: 650, width: 2, height: 2 }] } } };
+  const changed = {};
+  const state = prepareTokenPerspectiveUpdate(doc, changed, options);
+  const [first, final] = options.movement[doc.id].waypoints.map(w => ({ ...w }));
+  // The core stops at the first waypoint and keeps the final one pending
+  options._movement = { [doc.id]: { id: "move-1", pending: { waypoints: [{ ...final }] } } };
+  Object.assign(changed, { x: first.x, y: first.y, width: first.width, height: first.height });
+  reconcileTokenPerspectiveUpdate(doc, changed, state);
+  assert.equal(changed.flags.proscenium.base.width, 1);
+
+  // The core resubmits the pending, already adjusted waypoints under the same movement ID
+  Object.assign(doc._source, { x: first.x, y: first.y, width: first.width, height: first.height });
+  const resumed = {};
+  const resumeOptions = {
+    movement: { [doc.id]: { waypoints: [{ ...final }] } },
+    _movementArguments: { movementId: "move-1", continuationId: "cont-1" }
+  };
+  const resumeState = prepareTokenPerspectiveUpdate(doc, resumed, resumeOptions);
+  assert.deepEqual(resumeOptions.movement[doc.id].waypoints[0], final);
+  resumeOptions._movement = { [doc.id]: { id: "move-2", pending: { waypoints: [] } } };
+  Object.assign(resumed, { x: final.x, y: final.y, width: final.width, height: final.height });
+  reconcileTokenPerspectiveUpdate(doc, resumed, resumeState);
+  assert.equal(resumed.flags.proscenium.base.width, 1.5);
+
+  // A plain continuation (no resize) keeps the base and does not shift the waypoints
+  const doc2 = createMockTokenDoc(scene, { x: 450, y: 450, flags: { proscenium: { base } } });
+  const plain = {};
+  const plainWaypoint = { x: 440, y: 640, width: 1.2, height: 1.2 };
+  const plainOptions = { movement: { [doc2.id]: { waypoints: [{ ...plainWaypoint }] } }, _movementArguments: { movementId: "other", continuationId: "c" } };
+  const plainState = prepareTokenPerspectiveUpdate(doc2, plain, plainOptions);
+  assert.deepEqual(plainOptions.movement[doc2.id].waypoints[0], plainWaypoint);
+  Object.assign(plain, plainWaypoint);
+  reconcileTokenPerspectiveUpdate(doc2, plain, plainState);
+  assert.equal(plain.flags, undefined);
+});
+
 test("a resize is not committed while explicit waypoints before the final one are still pending", () => {
   const scene = createMockScene({ gridType: 1 });
   const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 0 };
