@@ -859,7 +859,7 @@ function pruneBaseHistory(tokenDoc, changed, movementHistory, added = null) {
   const next = history.filter(entry => live.has(entry.movementId));
   if ( added ) next.push(added);
   if ( next.length !== history.length || added ) {
-    setNestedProperty(changed, `flags.${MODULE_ID}.${BASE_HISTORY_FLAG}`, next);
+    setNestedProperty(changed, `flags.${MODULE_ID}.${BASE_HISTORY_FLAG}`, next.length ? next : createForcedDeletion());
   }
 }
 

@@ -559,7 +559,8 @@ test("revertRecordedMovement keeps the recorded geometry and rescales the artwor
   const back = { x: 450, y: 750, width: 1, height: 1, action: "displace", _movementHistory: [{ movementId: "walk" }] };
   reconcileTokenPerspectiveUpdate(resized, back, prepareTokenPerspectiveUpdate(resized, back, { isUndo: true }));
   assert.deepEqual([back.flags.proscenium.base.width, back.flags.proscenium.base.height], [1, 1]);
-  assert.deepEqual(back.flags.proscenium.baseHistory, []);
+  // An emptied history is deleted rather than left as an empty array
+  assert.equal(back.flags.proscenium.baseHistory, null);
   // A recorded movement that resizes the token remembers the base it replaced, once
   const grower = createMockTokenDoc(scene, { x: 450, y: 450, _movementHistory: [], flags: { proscenium: { base } } });
   const grow = {};
@@ -1015,6 +1016,7 @@ test("excluded tokens are left untouched and opting out restores the base", () =
   assert.equal(optOut.sort, 7);
   assert.equal("base" in optOut.flags.proscenium, true);
 });
+
 
 test("an opt-out whose restored footprint is rejected by the core keeps the token included and its base", () => {
   const scene = createMockScene({ gridType: 0 });
