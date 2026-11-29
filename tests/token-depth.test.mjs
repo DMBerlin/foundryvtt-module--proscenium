@@ -1017,6 +1017,25 @@ test("excluded tokens are left untouched and opting out restores the base", () =
   assert.equal("base" in optOut.flags.proscenium, true);
 });
 
+test("an opt-out or a resync that displaces a token drops the plan the core cancels", () => {
+  const scene = createMockScene({ gridType: 0 });
+  const base = { width: 1, height: 1, scaleX: 1, scaleY: 1, sort: 7 };
+  const pendingResize = { movementId: "plan", sizes: [{ width: 1, height: 1 }], scaled: true, restore: [] };
+  const makeDoc = () => createMockTokenDoc(scene, { x: 475, y: 175, width: 0.5, height: 0.5, flags: { proscenium: { base, pendingResize } } });
+
+  const planned = makeDoc();
+  const optOut = { flags: { proscenium: { exclude: true } } };
+  const state = prepareTokenPerspectiveUpdate(planned, optOut, {});
+  reconcileTokenPerspectiveUpdate(planned, optOut, state);
+  assert.equal("pendingResize" in optOut.flags.proscenium, true);
+  assert.equal(optOut.flags.proscenium.pendingResize, null);
+
+  // A restore that leaves the token in place leaves the plan running, so its data is kept
+  const still = makeDoc();
+  const recalc = { texture: { scaleX: 1, scaleY: 1 } };
+  reconcileTokenPerspectiveUpdate(still, recalc, prepareTokenPerspectiveUpdate(still, recalc, { prosceniumRecalculate: true }));
+  assert.equal(recalc.flags?.proscenium?.pendingResize, undefined);
+});
 
 test("an opt-out whose restored footprint is rejected by the core keeps the token included and its base", () => {
   const scene = createMockScene({ gridType: 0 });

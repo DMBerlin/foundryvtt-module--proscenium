@@ -1079,6 +1079,10 @@ export function reconcileTokenPerspectiveUpdate(tokenDoc, changed, state) {
           { name: tokenDoc.name ?? tokenDoc.id }));
       }
     }
+    // The core ends a planned movement on any other displacement without an update the module sees
+    else if ( moved && tokenDoc.getFlag?.(MODULE_ID, PENDING_RESIZE_FLAG) ) {
+      setNestedProperty(changed, `flags.${MODULE_ID}.${PENDING_RESIZE_FLAG}`, createForcedDeletion());
+    }
     return;
   }
 
