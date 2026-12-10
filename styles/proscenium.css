@@ -44,7 +44,13 @@
   left: 50%;
   transform: translateX(-50%);
   z-index: 120;
-  width: min(26rem, calc(100vw - 2rem));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  /* 16px = 2 × HUD_VIEWPORT_MARGIN; the script also writes the measured bounds inline */
+  width: min(26rem, calc(100% - 16px));
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 16px);
   padding: 0.75rem 0.9rem;
   border-radius: 8px;
   background: rgba(15, 23, 42, 0.94);
@@ -55,12 +61,30 @@
   backdrop-filter: blur(6px);
 }
 
+.proscenium-calibration-hud--positioned {
+  transform: none;
+}
+
 .proscenium-calibration-hud__header {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
   margin-bottom: 0.35rem;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.proscenium-calibration-hud--collapsed .proscenium-calibration-hud__header {
+  margin-bottom: 0;
+}
+
+.proscenium-calibration-hud--dragging,
+.proscenium-calibration-hud--dragging .proscenium-calibration-hud__header {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .proscenium-calibration-hud__title {
@@ -69,6 +93,48 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proscenium-calibration-hud__title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proscenium-calibration-hud__header-controls {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.proscenium-calibration-hud__grip {
+  color: #94a3b8;
+  padding: 0 0.15rem;
+}
+
+.proscenium-calibration-hud__header-controls button {
+  flex: 0 0 auto;
+  width: 1.65rem;
+  height: 1.65rem;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.proscenium-calibration-hud__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .proscenium-calibration-hud__hint {
@@ -159,6 +225,7 @@
 
 .proscenium-calibration-hud__extra {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
   margin: 0.4rem 0 0.5rem;
@@ -196,6 +263,7 @@
 
 .proscenium-calibration-hud__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   justify-content: flex-end;
   margin-top: 0.5rem;
@@ -213,4 +281,36 @@
   font-size: 0.72rem;
   color: #94a3b8;
   text-align: right;
+}
+
+@media (max-width: 24rem) {
+  .proscenium-calibration-hud__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 20rem) {
+  .proscenium-calibration-hud {
+    padding: 0.5rem 0.6rem;
+  }
+
+  .proscenium-calibration-hud__header {
+    gap: 0.25rem;
+  }
+
+  .proscenium-calibration-hud__grip {
+    display: none;
+  }
+}
+
+@media (max-height: 16rem) {
+  .proscenium-calibration-hud {
+    padding: 0.45rem 0.65rem;
+    overflow-y: auto;
+  }
+
+  .proscenium-calibration-hud__body {
+    flex: 0 0 auto;
+    overflow-y: visible;
+  }
 }

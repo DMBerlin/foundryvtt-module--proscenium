@@ -29,7 +29,11 @@
       "SaveDirect": "Salvar",
       "Cancel": "Cancelar",
       "DecreaseScale": "Diminuir {label}",
-      "IncreaseScale": "Aumentar {label}"
+      "IncreaseScale": "Aumentar {label}",
+      "DragHudHint": "Arraste para mover o painel. Clique duas vezes para restaurar a posição padrão.",
+      "MoveHud": "Alternar posição do painel",
+      "CollapseHud": "Recolher painel",
+      "ExpandHud": "Expandir painel"
     },
     "SceneConfig": {
       "TabLabel": "Proscenium",

@@ -29,7 +29,11 @@
       "SaveDirect": "Save",
       "Cancel": "Cancel",
       "DecreaseScale": "Decrease {label}",
-      "IncreaseScale": "Increase {label}"
+      "IncreaseScale": "Increase {label}",
+      "DragHudHint": "Drag to move panel. Double-click to restore default position.",
+      "MoveHud": "Cycle panel position",
+      "CollapseHud": "Collapse panel",
+      "ExpandHud": "Expand panel"
     },
     "SceneConfig": {
       "TabLabel": "Proscenium",
