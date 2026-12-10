@@ -10,6 +10,10 @@ Não edite as seções de versão à mão.
 
 ## Unreleased
 
+## v0.4.0 - 2026-12-10
+
+**Compatibilidade:** Foundry VTT (mínimo 14, verificado 14.370)
+
 ### Changed
 
 - O painel de calibração no Canvas pode ser arrastado pelo cabeçalho, movido entre posições da tela e recolhido para liberar espaço no canvas.
