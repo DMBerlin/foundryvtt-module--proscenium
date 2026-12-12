@@ -223,7 +223,7 @@
   justify-content: center;
 }
 
-.proscenium-calibration-hud__extra {
+.proscenium-calibration-hud__tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -231,8 +231,8 @@
   margin: 0.4rem 0 0.5rem;
 }
 
-.proscenium-calibration-hud__extra select {
-  flex: 1;
+.proscenium-calibration-hud__tools select {
+  flex: 1 1 8rem;
   min-width: 0;
   background: rgba(30, 41, 59, 0.9);
   color: #f8fafc;
@@ -241,12 +241,18 @@
   padding: 0.2rem 0.35rem;
 }
 
-.proscenium-calibration-hud__extra button {
+.proscenium-calibration-hud__tools button {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
   padding: 0.25rem 0.55rem;
+}
+
+.proscenium-calibration-hud__toggle--active {
+  border-color: rgba(56, 189, 248, 0.75);
+  background: rgba(56, 189, 248, 0.18);
+  color: #e0f2fe;
 }
 
 .proscenium-calibration-hud__exact {

@@ -199,6 +199,7 @@ export class CalibrationHud {
    * @param {{
    *   onField: (field: string, value: number) => void,
    *   onNudge: (field: string, delta: number) => void,
+   *   onToggleGrid?: () => void,
    *   onToggleExtra: () => void,
    *   onExtraShape: (shape: string) => void,
    *   onResetStandIns: () => void,
@@ -234,7 +235,7 @@ export class CalibrationHud {
     const loc = key => esc(game.i18n.localize(key));
     const fmt = (key, data) => esc(game.i18n.format(key, data));
     const displayGrowth = draft.curve === CURVE_TYPES.LINEAR ? 0 : draft.depthStrength;
-    const growthMax = Math.max(6, Math.ceil(displayGrowth));
+    const growthMax = 20;
     const farLabel = game.i18n.localize("PROSCENIUM.Canvas.FarLabel");
     const nearLabel = game.i18n.localize("PROSCENIUM.Canvas.NearLabel");
 
@@ -284,22 +285,12 @@ export class CalibrationHud {
       <p class="proscenium-calibration-hud__hint">${loc("PROSCENIUM.Canvas.CalibrationHint")}</p>
       <p class="proscenium-calibration-hud__warning" data-warning role="status" hidden>${loc("PROSCENIUM.Canvas.CoincidentWarning")}</p>
 
-      <div class="proscenium-calibration-hud__grid">
-        ${stepper("minScale", farLabel)}
-        ${stepper("maxScale", nearLabel)}
-        <div class="proscenium-calibration-hud__field proscenium-calibration-hud__field--full">
-          <label for="proscenium-hud-growth">
-            <span>${loc("PROSCENIUM.SceneConfig.Growth.Label")}</span>
-            <span class="proscenium-calibration-hud__range-val" data-growth-val>${esc(displayGrowth.toFixed(1))}</span>
-          </label>
-          <div class="proscenium-calibration-hud__range-row">
-            <input type="range" id="proscenium-hud-growth" data-field="depthStrength" min="0" max="${growthMax}"
-                   step="0.1" value="${esc(displayGrowth)}" />
-          </div>
-        </div>
-      </div>
-
-      <div class="proscenium-calibration-hud__extra">
+      <div class="proscenium-calibration-hud__tools">
+        <button type="button" class="proscenium-calibration-hud__toggle proscenium-calibration-hud__toggle--active"
+                data-action="toggle-grid" aria-pressed="true">
+          <i class="fa-solid fa-border-all" inert></i>
+          <span>${loc("PROSCENIUM.Canvas.HoloGridToggle")}</span>
+        </button>
         <button type="button" data-action="toggle-extra" aria-expanded="false" aria-controls="proscenium-hud-extra-shape">
           <i class="fa-solid fa-user-plus" data-extra-icon inert></i>
           <span data-extra-btn-label>${loc("PROSCENIUM.Canvas.ExtraTokenAdd")}</span>
@@ -312,8 +303,20 @@ export class CalibrationHud {
       </div>
 
       <details class="proscenium-calibration-hud__exact">
-        <summary>${loc("PROSCENIUM.Canvas.ExactYToggle")}</summary>
+        <summary>${loc("PROSCENIUM.Canvas.NumericToggle")}</summary>
         <div class="proscenium-calibration-hud__grid">
+          ${stepper("minScale", farLabel)}
+          ${stepper("maxScale", nearLabel)}
+          <div class="proscenium-calibration-hud__field proscenium-calibration-hud__field--full">
+            <label for="proscenium-hud-growth">
+              <span>${loc("PROSCENIUM.SceneConfig.Growth.Label")}</span>
+              <span class="proscenium-calibration-hud__range-val" data-growth-val>${esc(displayGrowth.toFixed(1))}</span>
+            </label>
+            <div class="proscenium-calibration-hud__range-row">
+              <input type="range" id="proscenium-hud-growth" data-field="depthStrength" min="0" max="${growthMax}"
+                     step="0.1" value="${esc(displayGrowth)}" />
+            </div>
+          </div>
           ${planeInput("horizonY", "PROSCENIUM.SceneConfig.PlanesY.Far")}
           ${planeInput("foregroundY", "PROSCENIUM.SceneConfig.PlanesY.Near")}
         </div>
@@ -365,7 +368,7 @@ export class CalibrationHud {
     const active = returnFocus ?? document.activeElement;
     this.#returnFocus = (active instanceof HTMLElement) && (active !== document.body) ? active : null;
     const initialControl = hud.querySelector(
-      "#proscenium-hud-body input, #proscenium-hud-body select, #proscenium-hud-body button"
+      "#proscenium-hud-body button, #proscenium-hud-body summary, #proscenium-hud-body input, #proscenium-hud-body select"
     );
     initialControl?.focus({ preventScroll: true });
     initialControl?.scrollIntoView?.({ block: "nearest" });
@@ -373,9 +376,9 @@ export class CalibrationHud {
 
   /**
    * Reflect session state into the HUD without clobbering the field the user is typing in.
-   * @param {{draft: object, planesAveraged: boolean, extraEnabled: boolean, extraShape: string}} state
+   * @param {{draft: object, planesAveraged: boolean, gridVisible?: boolean, extraEnabled: boolean, extraShape: string}} state
    */
-  sync({ draft, planesAveraged, extraEnabled, extraShape }) {
+  sync({ draft, planesAveraged, gridVisible = true, extraEnabled, extraShape }) {
     const hud = this.#element;
     if ( !hud || !draft ) return;
     const setVal = (field, value) => {
@@ -394,6 +397,12 @@ export class CalibrationHud {
 
     const warning = hud.querySelector("[data-warning]");
     if ( warning ) warning.hidden = !planesAveraged;
+
+    const gridBtn = hud.querySelector('button[data-action="toggle-grid"]');
+    if ( gridBtn ) {
+      gridBtn.setAttribute("aria-pressed", String(gridVisible));
+      gridBtn.classList.toggle("proscenium-calibration-hud__toggle--active", Boolean(gridVisible));
+    }
 
     const extraBtn = hud.querySelector('button[data-action="toggle-extra"]');
     const extraLabel = hud.querySelector("[data-extra-btn-label]");
@@ -466,7 +475,8 @@ export class CalibrationHud {
       return;
     }
     const action = event.target.closest("button[data-action]")?.dataset.action;
-    if ( action === "toggle-extra" ) this.#callbacks.onToggleExtra();
+    if ( action === "toggle-grid" ) this.#callbacks.onToggleGrid?.();
+    else if ( action === "toggle-extra" ) this.#callbacks.onToggleExtra();
     else if ( action === "center-standins" ) this.#callbacks.onResetStandIns();
     else if ( action === "cancel" ) this.#callbacks.onCancel();
     else if ( action === "confirm" ) this.#callbacks.onConfirm();

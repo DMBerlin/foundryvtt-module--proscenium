@@ -73,7 +73,7 @@ export async function injectSceneConfigSection(app, element) {
   const cachedDraft = unsavedSceneFormState.get(app);
   const config = cachedDraft ? normalizeSceneConfig({ ...savedConfig, ...cachedDraft }) : savedConfig;
   const displayGrowth = config.curve === CURVE_TYPES.LINEAR ? 0 : config.depthStrength;
-  const growthMax = Math.max(6, Math.ceil(displayGrowth));
+  const growthMax = 20;
   const hasStoredBaseTokens = Boolean(app.document.tokens?.some(t => t.getFlag?.(MODULE_ID, "base")));
   const canResetTokens = !savedConfig.enabled && hasStoredBaseTokens;
 
@@ -124,19 +124,19 @@ export async function injectSceneConfigSection(app, element) {
   }
 
   // Keep hidden `curve` aligned whenever the GM actively adjusts Perspective Growth
-  const growthPicker = fieldset.querySelector(`[name="flags.${MODULE_ID}.depthStrength"]`);
   const curveInput = fieldset.querySelector(`input[name="flags.${MODULE_ID}.curve"]`);
-  const syncCurveFromGrowth = () => {
-    if ( !growthPicker || !curveInput ) return;
-    const val = Number(growthPicker.value);
+  const syncCurveFromGrowth = event => {
+    const target = event.target?.closest?.(`[name="flags.${MODULE_ID}.depthStrength"]`);
+    if ( !target || !curveInput ) return;
+    const val = Number(target.value);
     if ( !Number.isFinite(val) ) return;
     curveInput.value = val <= 0 ? CURVE_TYPES.LINEAR : CURVE_TYPES.PERSPECTIVE;
     const draft = unsavedSceneFormState.get(app) ?? {};
     draft.curve = curveInput.value;
     unsavedSceneFormState.set(app, draft);
   };
-  growthPicker?.addEventListener("input", syncCurveFromGrowth);
-  growthPicker?.addEventListener("change", syncCurveFromGrowth);
+  fieldset.addEventListener("input", syncCurveFromGrowth);
+  fieldset.addEventListener("change", syncCurveFromGrowth);
 
   // Persist only actually edited Proscenium inputs across full SceneConfig re-renders
   const captureField = event => {

@@ -10,6 +10,10 @@ Não edite as seções de versão à mão.
 
 ## Unreleased
 
+### Changed
+
+- Calibração no Canvas redesenhada com Holo-Grid de perspectiva alternável, alças de redimensionamento sempre visíveis nos tokens de Fundo, Meio-Termo e Frente (incluindo ajuste direto da curva com feedback de limite e reversão por `Esc`/cancelamento), controles numéricos recolhidos em `<details>` na HUD e faixa unificada `0–20` de Crescimento em Perspectiva.
+
 ## v0.4.0 - 2026-12-10
 
 **Compatibilidade:** Foundry VTT (mínimo 14, verificado 14.370)

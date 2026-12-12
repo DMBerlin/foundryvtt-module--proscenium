@@ -1,3 +1,11 @@
+import {
+  computeHoloGridGeometry,
+  computeResizeScaleFromDelta,
+  getEffectiveDepthStrength,
+  getStandInHandleLayout,
+  resolveMidCurveTag,
+  solveDepthStrengthFromMidScale
+} from "./calibration-geometry.mjs";
 import { CalibrationHud } from "./calibration-hud.mjs";
 import {
   ANCHOR_MODES,
@@ -83,20 +91,22 @@ class DepthCalibrationSession {
   #graphics = null;
   #farHandle = null;
   #nearHandle = null;
-  #midLabel = null;
   #farRef = null;
+  #midRef = null;
   #nearRef = null;
   #probeRef = null;
   #extraRef = null;
 
   // Normalized positions for the interactive calibration stand-ins (never persisted)
   #farRefX = 0.25;
+  #midRefX = 0.4;
   #nearRefX = 0.75;
-  #probeX = 0.5;
+  #probeX = 0.58;
   #probeY = 0.55;
+  #gridVisible = true;
   #extraEnabled = false;
   #extraShape = STAND_IN_SHAPES.RECTANGLE;
-  #extraX = 0.62;
+  #extraX = 0.68;
   #extraY = 0.55;
 
   /** @type {CalibrationHud|null} */
@@ -111,6 +121,10 @@ class DepthCalibrationSession {
   #hiddenTokenMeshes = new Map();
   /** @type {[string, number][]} Token lifecycle hooks registered for the open session. */
   #tokenHooks = [];
+  /** @type {number|null} Hook id for canvasPan so handle sizes/hitAreas stay crisp across zoom changes. */
+  #panHookId = null;
+  #lastZoom = 1;
+  #needsHudSync = false;
 
   /** Token lifecycle hooks that can add, remove, or change a token preview while the HUD is idle. */
   static #TOKEN_HOOKS = ["createToken", "updateToken", "deleteToken", "drawToken", "destroyToken"];
@@ -157,6 +171,7 @@ class DepthCalibrationSession {
     this.#draft = { ...baseCfg };
     this.#growthEdited = false;
     this.#saving = false;
+    this.#gridVisible = true;
     this.#extraEnabled = false;
     this.#extraShape = STAND_IN_SHAPES.RECTANGLE;
 
@@ -171,7 +186,15 @@ class DepthCalibrationSession {
     this.#buildHud(launcher);
     window.addEventListener("keydown", this.#onKeyDown, true);
     this.#registerTokenHooks();
-    this.#redrawAll();
+    this.#lastZoom = Math.max(0.05, Number(canvas.stage?.scale?.x ?? 1));
+    this.#panHookId = Hooks.on("canvasPan", () => {
+      if ( !this.#active ) return;
+      const nextZoom = Math.max(0.05, Number(canvas.stage?.scale?.x ?? 1));
+      if ( Math.abs(nextZoom - this.#lastZoom) < 1e-4 ) return;
+      this.#lastZoom = nextZoom;
+      this.#scheduleRedraw({ syncHud: false });
+    });
+    this.#redrawAll({ syncHud: true });
     return true;
   }
 
@@ -193,15 +216,16 @@ class DepthCalibrationSession {
   }
 
   /**
-   * Reset the 3 transient stand-in tokens back into centered positions without altering plane settings.
+   * Reset the transient stand-in tokens back into balanced positions without altering plane settings.
    */
   #resetStandInPositions() {
     this.#farRefX = 0.25;
+    this.#midRefX = 0.4;
     this.#nearRefX = 0.75;
-    this.#probeX = 0.5;
+    this.#probeX = 0.58;
     const midY = this.#draft ? (this.#draft.horizonY + this.#draft.foregroundY) / 2 : 0.55;
     this.#probeY = clampNumber(midY, 0.05, 0.95);
-    this.#extraX = 0.62;
+    this.#extraX = 0.68;
     this.#extraY = this.#probeY;
   }
 
@@ -225,6 +249,10 @@ class DepthCalibrationSession {
     this.#endDrag();
     window.removeEventListener("keydown", this.#onKeyDown, true);
     this.#unregisterTokenHooks();
+    if ( this.#panHookId !== null ) {
+      Hooks.off("canvasPan", this.#panHookId);
+      this.#panHookId = null;
+    }
     if ( this.#redrawFrame !== null ) {
       cancelAnimationFrame(this.#redrawFrame);
       this.#redrawFrame = null;
@@ -239,8 +267,8 @@ class DepthCalibrationSession {
     this.#graphics = null;
     this.#farHandle = null;
     this.#nearHandle = null;
-    this.#midLabel = null;
     this.#farRef = null;
+    this.#midRef = null;
     this.#nearRef = null;
     this.#probeRef = null;
     this.#extraRef = null;
@@ -352,9 +380,14 @@ class DepthCalibrationSession {
   #onKeyDown = event => {
     if ( !this.#active ) return;
     if ( event.key === "Escape" ) {
-      // An open native <select> popup consumes Escape itself, so any Escape that reaches here cancels the session
+      if ( event.repeat ) return;
+      // An open native <select> popup consumes Escape itself, so any Escape that reaches here acts on the session
       event.preventDefault();
       event.stopPropagation();
+      if ( this.#dragging?.type === "resize" ) {
+        this.#cancelDrag();
+        return;
+      }
       this.close({ restoreSheet: true });
     }
   };
@@ -379,46 +412,48 @@ class DepthCalibrationSession {
     this.#tokenPreviewContainer.interactiveChildren = false;
     this.#container.addChild(this.#tokenPreviewContainer);
 
-    this.#midLabel = createCanvasText("", {
-      fontFamily: "Signika, sans-serif",
-      fontSize: 13,
-      fontWeight: "600",
-      fill: 0xf8fafc,
-      stroke: 0x0f172a,
-      strokeThickness: 3
-    });
-    this.#midLabel.anchor.set(0, 0.5);
-    this.#midLabel.zIndex = 10;
-
-    // Interactive reference tokens: Far & Near slide horizontally; Probe & optional Extra move freely
-    this.#farRef = this.#createStandInToken("farRef", COLOR_FAR, 0xbae6fd, "ew-resize", 15);
-    this.#nearRef = this.#createStandInToken("nearRef", COLOR_NEAR, 0xfde68a, "ew-resize", 16);
-    this.#probeRef = this.#createStandInToken("probe", COLOR_PROBE, 0xa7f3d0, "grab", 18);
-    this.#extraRef = this.#createStandInToken("extra", COLOR_EXTRA, 0xe9d5ff, "grab", 19);
+    // Place free-roaming probe/extra tokens below the 3 calibration stand-ins so their low-zoom hit areas
+    // never intercept the Far/Midway/Near resize handles.
+    this.#probeRef = this.#createStandInToken("probe", COLOR_PROBE, 0xa7f3d0, "grab", 13);
+    this.#extraRef = this.#createStandInToken("extra", COLOR_EXTRA, 0xe9d5ff, "grab", 14);
     this.#extraRef.visible = false;
+    this.#farRef = this.#createStandInToken("farRef", COLOR_FAR, 0xbae6fd, "ew-resize", 15, { resizable: true });
+    this.#midRef = this.#createStandInToken("midRef", COLOR_MID, 0xf8fafc, "ew-resize", 16, { resizable: true });
+    this.#nearRef = this.#createStandInToken("nearRef", COLOR_NEAR, 0xfde68a, "ew-resize", 17, { resizable: true });
 
     this.#farHandle = this.#createHandle("horizonY", COLOR_FAR);
     this.#nearHandle = this.#createHandle("foregroundY", COLOR_NEAR);
 
     this.#container.addChild(
-      this.#midLabel,
-      this.#farRef,
-      this.#nearRef,
       this.#probeRef,
       this.#extraRef,
+      this.#farRef,
+      this.#midRef,
+      this.#nearRef,
       this.#farHandle,
       this.#nearHandle
     );
     parent.addChild(this.#container);
   }
 
-  #createStandInToken(kind, color, labelColor, cursor, zIndex) {
+  #resolveHexLinearAxis() {
+    const grid = this.#scene?.grid;
+    if ( !grid?.isHexagonal ) return null;
+    const isGridless = grid.type === (globalThis.CONST?.GRID_TYPES?.GRIDLESS ?? 0);
+    const scalingTarget = resolveEffectiveScalingTarget(this.#draft?.scalingMode, isGridless);
+    if ( scalingTarget !== SCALING_MODES.DIMENSIONS ) return null;
+    // On hex column grids width is packed non-linearly, so measure along Y; on row grids measure along X
+    return grid.columns ? "y" : "x";
+  }
+
+  #createStandInToken(kind, color, labelColor, cursor, zIndex, { resizable = false } = {}) {
     const token = new PIXI.Container();
-    token.eventMode = "static";
-    token.cursor = cursor;
+    token.eventMode = "passive";
     token.zIndex = zIndex;
 
     const graphic = new PIXI.Graphics();
+    graphic.eventMode = "static";
+    graphic.cursor = cursor;
     const label = createCanvasText("", {
       fontFamily: "Signika, sans-serif",
       fontSize: 12,
@@ -428,14 +463,71 @@ class DepthCalibrationSession {
       strokeThickness: 3
     });
     label.anchor.set(0.5, 0);
+    label.eventMode = "none";
 
     token.addChild(graphic, label);
     token._graphic = graphic;
     token._label = label;
     token._color = color;
     token._defaultCursor = cursor;
+    token._handles = [];
 
-    token.on("pointerdown", event => {
+    if ( resizable ) {
+      for ( let i = 0; i < 4; i++ ) {
+        const handle = new PIXI.Graphics();
+        handle.eventMode = "static";
+        handle.visible = false;
+        handle.alpha = 0.65;
+        handle._cornerX = 0;
+        handle._cornerY = 0;
+        handle.on("pointerover", () => {
+          handle.alpha = 1;
+          handle.scale.set(1.2);
+        });
+        handle.on("pointerout", () => {
+          handle.alpha = 0.65;
+          handle.scale.set(1);
+        });
+        handle.on("pointerdown", event => {
+          if ( event.button !== 0 || this.#dragging || !this.#draft || !canvas?.ready ) return;
+          event.stopPropagation();
+          const startLocal = event.getLocalPosition(this.#container);
+          let startScale = this.#draft.minScale;
+          if ( kind === "nearRef" ) {
+            startScale = this.#draft.maxScale;
+          } else if ( kind === "midRef" ) {
+            // Seed from exact unrounded s(0.5) so zero-delta clicks never drift depthStrength
+            const kEff = getEffectiveDepthStrength(this.#draft);
+            const wMid = 1 / (2 + kEff);
+            startScale = this.#draft.minScale + ((this.#draft.maxScale - this.#draft.minScale) * wMid);
+          }
+
+          this.#dragging = {
+            type: "resize",
+            kind,
+            pointerId: event.pointerId,
+            startLocal,
+            startScale,
+            clampedAt: null,
+            anchorToCornerX: handle._cornerX,
+            anchorToCornerY: handle._cornerY,
+            linearAxis: this.#resolveHexLinearAxis(),
+            snapshot: {
+              minScale: this.#draft.minScale,
+              maxScale: this.#draft.maxScale,
+              depthStrength: this.#draft.depthStrength,
+              curve: this.#draft.curve,
+              growthEdited: this.#growthEdited
+            }
+          };
+          this.#attachStageDragListeners();
+        });
+        token.addChild(handle);
+        token._handles.push(handle);
+      }
+    }
+
+    graphic.on("pointerdown", event => {
       // Allow right-click / middle-click to bubble cleanly to Foundry's canvas pan
       if ( event.button !== 0 || this.#dragging ) return;
       event.stopPropagation();
@@ -446,7 +538,7 @@ class DepthCalibrationSession {
         offsetX: token.position.x - local.x,
         offsetY: token.position.y - local.y
       };
-      if ( kind === "probe" || kind === "extra" ) token.cursor = "grabbing";
+      if ( kind === "probe" || kind === "extra" ) graphic.cursor = "grabbing";
       this.#attachStageDragListeners();
     });
 
@@ -503,9 +595,55 @@ class DepthCalibrationSession {
     if ( this.#dragging.type === "plane" ) {
       const targetY = local.y + (this.#dragging.offsetY ?? 0);
       this.#draft[this.#dragging.key] = clampNumber(pixelYToNormalized(targetY, dims), PLANE_Y_BOUNDS.MIN, PLANE_Y_BOUNDS.MAX);
+    } else if ( this.#dragging.type === "resize" ) {
+      const deltaX = local.x - this.#dragging.startLocal.x;
+      const deltaY = local.y - this.#dragging.startLocal.y;
+      if ( (deltaX === 0) && (deltaY === 0) ) {
+        const snap = this.#dragging.snapshot;
+        if ( snap ) {
+          this.#draft.minScale = snap.minScale;
+          this.#draft.maxScale = snap.maxScale;
+          this.#draft.depthStrength = snap.depthStrength;
+          this.#draft.curve = snap.curve;
+          this.#growthEdited = snap.growthEdited;
+        }
+        this.#dragging.clampedAt = null;
+      } else if ( this.#dragging.kind === "farRef" || this.#dragging.kind === "nearRef" ) {
+        const nextScale = computeResizeScaleFromDelta({
+          startScale: this.#dragging.startScale,
+          anchorToCornerX: this.#dragging.anchorToCornerX,
+          anchorToCornerY: this.#dragging.anchorToCornerY,
+          deltaX,
+          deltaY,
+          linearAxis: this.#dragging.linearAxis,
+          roundDecimals: 2
+        });
+        const field = this.#dragging.kind === "farRef" ? "minScale" : "maxScale";
+        this.#draft[field] = nextScale;
+      } else if ( this.#dragging.kind === "midRef" ) {
+        const targetScale = computeResizeScaleFromDelta({
+          startScale: this.#dragging.startScale,
+          anchorToCornerX: this.#dragging.anchorToCornerX,
+          anchorToCornerY: this.#dragging.anchorToCornerY,
+          deltaX,
+          deltaY,
+          linearAxis: this.#dragging.linearAxis,
+          roundDecimals: null
+        });
+        const solved = solveDepthStrengthFromMidScale(targetScale, this.#draft.minScale, this.#draft.maxScale);
+        if ( solved ) {
+          this.#draft.depthStrength = solved.depthStrength;
+          this.#draft.curve = solved.curve;
+          this.#dragging.clampedAt = solved.clampedAt;
+          this.#growthEdited = true;
+        }
+      }
     } else if ( this.#dragging.type === "farRef" ) {
       const targetX = local.x + this.#dragging.offsetX;
       this.#farRefX = clampNumber((targetX - left) / width, 0, 1);
+    } else if ( this.#dragging.type === "midRef" ) {
+      const targetX = local.x + this.#dragging.offsetX;
+      this.#midRefX = clampNumber((targetX - left) / width, 0, 1);
     } else if ( this.#dragging.type === "nearRef" ) {
       const targetX = local.x + this.#dragging.offsetX;
       this.#nearRefX = clampNumber((targetX - left) / width, 0, 1);
@@ -529,22 +667,44 @@ class DepthCalibrationSession {
     if ( event?.type === "pointerup" && event.button !== 0 ) return;
     if ( event?.pointerId !== undefined && this.#dragging.pointerId !== undefined
       && event.pointerId !== this.#dragging.pointerId ) return;
+    const hadClampFeedback = Boolean(this.#dragging.clampedAt);
     this.#endDrag();
+    if ( hadClampFeedback ) this.#scheduleRedraw({ syncHud: false });
   };
 
-  #endDrag() {
-    if ( this.#probeRef && !this.#probeRef.destroyed ) {
-      this.#probeRef.cursor = this.#probeRef._defaultCursor;
+  #onPointerCancel = event => {
+    if ( !this.#dragging ) return;
+    if ( event?.pointerId !== undefined && this.#dragging.pointerId !== undefined
+      && event.pointerId !== this.#dragging.pointerId ) return;
+    this.#cancelDrag();
+  };
+
+  #cancelDrag() {
+    if ( this.#dragging?.type === "resize" && this.#draft && this.#dragging.snapshot ) {
+      const snap = this.#dragging.snapshot;
+      this.#draft.minScale = snap.minScale;
+      this.#draft.maxScale = snap.maxScale;
+      this.#draft.depthStrength = snap.depthStrength;
+      this.#draft.curve = snap.curve;
+      this.#growthEdited = snap.growthEdited;
     }
-    if ( this.#extraRef && !this.#extraRef.destroyed ) {
-      this.#extraRef.cursor = this.#extraRef._defaultCursor;
+    this.#endDrag();
+    this.#scheduleRedraw();
+  }
+
+  #endDrag() {
+    if ( this.#probeRef?._graphic && !this.#probeRef.destroyed ) {
+      this.#probeRef._graphic.cursor = this.#probeRef._defaultCursor;
+    }
+    if ( this.#extraRef?._graphic && !this.#extraRef.destroyed ) {
+      this.#extraRef._graphic.cursor = this.#extraRef._defaultCursor;
     }
     this.#dragging = null;
     this.#detachStageDragListeners();
 
     // Reset PIXI DOM cursor if a drag ended mid-gesture (e.g., Esc, cancel, blur)
     const view = canvas?.app?.view;
-    if ( view?.style && ["grabbing", "ns-resize", "ew-resize"].includes(view.style.cursor) ) {
+    if ( view?.style && ["grabbing", "ns-resize", "ew-resize", "nwse-resize", "nesw-resize"].includes(view.style.cursor) ) {
       view.style.cursor = "";
     }
   }
@@ -555,8 +715,8 @@ class DepthCalibrationSession {
       canvas.stage.on("pointerup", this.#onPointerEnd);
       canvas.stage.on("pointerupoutside", this.#onPointerEnd);
     }
-    window.addEventListener("pointercancel", this.#onPointerEnd);
-    window.addEventListener("blur", this.#onPointerEnd);
+    window.addEventListener("pointercancel", this.#onPointerCancel);
+    window.addEventListener("blur", this.#onPointerCancel);
   }
 
   #detachStageDragListeners() {
@@ -565,8 +725,8 @@ class DepthCalibrationSession {
       canvas.stage.off("pointerup", this.#onPointerEnd);
       canvas.stage.off("pointerupoutside", this.#onPointerEnd);
     }
-    window.removeEventListener("pointercancel", this.#onPointerEnd);
-    window.removeEventListener("blur", this.#onPointerEnd);
+    window.removeEventListener("pointercancel", this.#onPointerCancel);
+    window.removeEventListener("blur", this.#onPointerCancel);
   }
 
   /** @param {Element|null} launcher  Element to return focus to when the session closes */
@@ -576,6 +736,10 @@ class DepthCalibrationSession {
       onNudge: (field, delta) => {
         if ( !this.#draft ) return;
         this.#setDraftField(field, (this.#draft[field] ?? 1) + delta);
+      },
+      onToggleGrid: () => {
+        this.#gridVisible = !this.#gridVisible;
+        this.#scheduleRedraw();
       },
       onToggleExtra: () => {
         this.#extraEnabled = !this.#extraEnabled;
@@ -622,34 +786,41 @@ class DepthCalibrationSession {
   }
 
   /**
-   * Coalesce redraw requests (pointer moves, HUD input) into at most one redraw per animation frame.
+   * Coalesce redraw requests (pointer moves, HUD input, zoom changes) into at most one redraw per animation frame.
+   * @param {{syncHud?: boolean}} [options]
    */
-  #scheduleRedraw() {
+  #scheduleRedraw({ syncHud = true } = {}) {
+    if ( syncHud ) this.#needsHudSync = true;
     if ( this.#redrawFrame !== null ) return;
     this.#redrawFrame = requestAnimationFrame(() => {
       this.#redrawFrame = null;
-      this.#redrawAll();
+      const shouldSyncHud = this.#needsHudSync;
+      this.#needsHudSync = false;
+      this.#redrawAll({ syncHud: shouldSyncHud });
     });
   }
 
-  #redrawAll() {
+  #redrawAll({ syncHud = true } = {}) {
     if ( !this.#active || !this.#graphics || !this.#draft || !canvas?.ready ) return;
 
     const dims = canvas.dimensions;
     const uiScale = Math.max(1, Number(dims?.uiScale ?? 1));
-    const zoom = Math.max(0.15, Number(canvas.stage?.scale?.x ?? 1));
+    const zoom = Math.max(0.05, Number(canvas.stage?.scale?.x ?? 1));
     const isGridless = this.#scene?.grid?.type === (globalThis.CONST?.GRID_TYPES?.GRIDLESS ?? 0);
     const scalingTarget = resolveEffectiveScalingTarget(this.#draft.scalingMode, isGridless);
 
     const { horizonPx, foregroundPx, sceneTop, sceneHeight } = resolveDepthLinesPixels(this.#draft, dims);
     const bandHeight = Math.abs(foregroundPx - horizonPx);
     const planesAveraged = bandHeight < 1;
-    this.#hud?.sync({
-      draft: this.#draft,
-      planesAveraged,
-      extraEnabled: this.#extraEnabled,
-      extraShape: this.#extraShape
-    });
+    if ( syncHud ) {
+      this.#hud?.sync({
+        draft: this.#draft,
+        planesAveraged,
+        gridVisible: this.#gridVisible,
+        extraEnabled: this.#extraEnabled,
+        extraShape: this.#extraShape
+      });
+    }
 
     const left = dims.sceneX ?? 0;
     const width = dims.sceneWidth ?? dims.width;
@@ -667,26 +838,41 @@ class DepthCalibrationSession {
       g.endFill();
     }
 
-    // Read-only halfway (50%) indicator showing Growth curve effect live
+    // Subtle virtual perspective Holo-Grid linking Far and Near planes
+    if ( this.#gridVisible && !planesAveraged ) {
+      const holoGrid = computeHoloGridGeometry(this.#draft, dims);
+      if ( holoGrid ) {
+        const edgeW = Math.max(1.25, 1.75 / zoom);
+        const innerW = Math.max(1, 1.15 / zoom);
+        for ( const rung of holoGrid.rungs ) {
+          g.lineStyle(rung.isEdge ? edgeW : innerW, COLOR_FAR, rung.isEdge ? 0.42 : 0.24);
+          g.moveTo(rung.x1, rung.y);
+          g.lineTo(rung.x2, rung.y);
+        }
+        for ( const col of holoGrid.columns ) {
+          if ( col.points.length < 2 ) continue;
+          g.lineStyle(col.isEdge ? edgeW : innerW, COLOR_FAR, col.isEdge ? 0.42 : 0.24);
+          g.moveTo(col.points[0].x, col.points[0].y);
+          for ( let i = 1; i < col.points.length; i++ ) {
+            g.lineTo(col.points[i].x, col.points[i].y);
+          }
+        }
+      }
+    }
+
+    // Interactive Midway (50%) line & stand-in token for direct perspective growth calibration
     const midY = (horizonPx + foregroundPx) / 2;
     const midScale = computeScaleAtY(midY, this.#draft, dims).scale;
     const handlesClose = bandHeight < (40 * uiScale);
     if ( !handlesClose ) {
       this.#drawDashedLine(g, left, midY, right, midY, COLOR_MID, 0.45, 1.5 * uiScale, 10 * uiScale, 10 * uiScale);
-      const midText = game.i18n.localize("PROSCENIUM.Canvas.MidLabel");
-      this.#midLabel.visible = true;
-      this.#midLabel.text = `${midText} — ${midScale.toFixed(2)}×`;
-      this.#midLabel.style.fontSize = Math.round(13 * uiScale);
-      this.#midLabel.position.set(left + (14 * uiScale), midY);
-    } else {
-      this.#midLabel.visible = false;
     }
 
     // Far & Near dashed plane lines
     this.#drawDashedLine(g, left, horizonPx, right, horizonPx, COLOR_FAR, 0.95, 3 * uiScale, 18 * uiScale, 10 * uiScale);
     this.#drawDashedLine(g, left, foregroundPx, right, foregroundPx, COLOR_NEAR, 0.95, 3 * uiScale, 18 * uiScale, 10 * uiScale);
 
-    // 1. Far & Near slidable 1x1 reference tokens (locked vertically to their plane)
+    // 1. Far, Midway & Near slidable 1x1 reference tokens with always-visible resize handles
     const farDisplayScale = computeScaleAtY(horizonPx, this.#draft, dims).scale;
     const nearDisplayScale = computeScaleAtY(foregroundPx, this.#draft, dims).scale;
     const farSize = computeReferencePixelSize(this.#scene, farDisplayScale, scalingTarget);
@@ -703,8 +889,40 @@ class DepthCalibrationSession {
       farSize.heightPx,
       `${refCaption} (${farDisplayScale.toFixed(2)}×)`,
       uiScale,
-      zoom
+      zoom,
+      "rounded",
+      { showHandles: !planesAveraged }
     );
+
+    if ( this.#midRef ) {
+      this.#midRef.visible = !handlesClose;
+      if ( !handlesClose ) {
+        const midSize = computeReferencePixelSize(this.#scene, midScale, scalingTarget);
+        const midRefPxX = left + (this.#midRefX * width);
+        const midText = game.i18n.localize("PROSCENIUM.Canvas.MidLabel");
+        const kEff = getEffectiveDepthStrength(this.#draft);
+        const midCanResize = !planesAveraged && (Math.abs(this.#draft.maxScale - this.#draft.minScale) >= 1e-4);
+        const midClamped = this.#dragging?.type === "resize" && this.#dragging.kind === "midRef"
+          ? this.#dragging.clampedAt
+          : null;
+        const tagSpec = resolveMidCurveTag({ canResize: midCanResize, clampedAt: midClamped, kEff });
+        const curveTag = tagSpec.formatValue !== undefined
+          ? game.i18n.format(tagSpec.key, { value: tagSpec.formatValue })
+          : game.i18n.localize(tagSpec.key);
+        this.#updateStandInToken(
+          this.#midRef,
+          midRefPxX,
+          midY,
+          midSize.widthPx,
+          midSize.heightPx,
+          `${midText} — ${midScale.toFixed(2)}× (${curveTag})`,
+          uiScale,
+          zoom,
+          "rounded",
+          { showHandles: midCanResize, handleColor: midClamped ? 0xf59e0b : null }
+        );
+      }
+    }
 
     this.#updateStandInToken(
       this.#nearRef,
@@ -714,7 +932,9 @@ class DepthCalibrationSession {
       nearSize.heightPx,
       `${refCaption} (${nearDisplayScale.toFixed(2)}×)`,
       uiScale,
-      zoom
+      zoom,
+      "rounded",
+      { showHandles: !planesAveraged }
     );
 
     // 2. 3rd free-roaming Test Token (scales live anywhere on canvas, matching active level elevation & Depth Zones)
@@ -786,8 +1006,8 @@ class DepthCalibrationSession {
     this.#nearHandle.position.set(centerX + handleOffset, foregroundPx);
     this.#nearHandle._label.text = `${nearText} — ${nearDisplayScale.toFixed(2)}×`;
 
-    // Live isolated sprite preview of real tokens placed on the canvas (zero TokenDocument mutation)
-    this.#previewSceneTokens(scalingTarget);
+    // Live isolated sprite preview of real tokens placed on the canvas (zero TokenDocument mutation; skipped on zoom-only pan)
+    if ( syncHud ) this.#previewSceneTokens(scalingTarget);
   }
 
   /**
@@ -889,7 +1109,7 @@ class DepthCalibrationSession {
     this.#hiddenTokenMeshes.delete(id);
   }
 
-  #updateStandInToken(token, x, y, w, h, labelText, uiScale, zoom, shape = "rounded") {
+  #updateStandInToken(token, x, y, w, h, labelText, uiScale, zoom, shape = "rounded", { showHandles = false, handleColor = null } = {}) {
     if ( !token ) return;
     const isFeet = this.#draft?.anchorMode === ANCHOR_MODES.FEET;
     const topY = isFeet ? -h : -(h / 2);
@@ -945,12 +1165,42 @@ class DepthCalibrationSession {
     token._label.style.fontSize = Math.round(11 * uiScale);
     token._label.position.set(0, labelY);
 
-    // Zoom-compensated hitArea that also covers the caption so tiny/zoomed-out tokens stay easy to grab
+    // Zoom-compensated hitArea on the body graphic (not the parent) so outward handles stay clickable
     const minScreenHit = 44 / zoom;
     const hitW = Math.max(w, 40 * uiScale, minScreenHit, token._label.width + (12 * uiScale));
     const hitTop = Math.min(topY, -(minScreenHit / 2));
     const hitBottom = Math.max(bottomY, labelY + token._label.height + (4 * uiScale), minScreenHit / 2);
-    token.hitArea = new PIXI.Rectangle(-(hitW / 2), hitTop, hitW, hitBottom - hitTop);
+    g.hitArea = new PIXI.Rectangle(-(hitW / 2), hitTop, hitW, hitBottom - hitTop);
+
+    // Position always-visible subtle resize handles outside the token corners
+    if ( Array.isArray(token._handles) && token._handles.length > 0 ) {
+      const specs = showHandles
+        ? getStandInHandleLayout({ widthPx: w, heightPx: h, anchorMode: this.#draft?.anchorMode, zoom })
+        : [];
+      const fillCol = handleColor ?? color;
+      const halfBox = Math.max(4, 5 / zoom);
+      const strokeW = Math.max(1, 1.5 / zoom);
+      const hitHalf = Math.max(11, 12 / zoom);
+      for ( let i = 0; i < token._handles.length; i++ ) {
+        const handle = token._handles[i];
+        const spec = specs[i];
+        if ( !spec ) {
+          handle.visible = false;
+          continue;
+        }
+        handle.visible = true;
+        handle.position.set(spec.x, spec.y);
+        handle.cursor = spec.cursor;
+        handle._cornerX = spec.cornerX;
+        handle._cornerY = spec.cornerY;
+        handle.clear();
+        handle.lineStyle(strokeW, 0x0f172a, 0.95);
+        handle.beginFill(fillCol, 1);
+        handle.drawRoundedRect(-halfBox, -halfBox, halfBox * 2, halfBox * 2, halfBox * 0.35);
+        handle.endFill();
+        handle.hitArea = new PIXI.Rectangle(-hitHalf, -hitHalf, hitHalf * 2, hitHalf * 2);
+      }
+    }
   }
 
   #drawDashedLine(graphics, x1, y1, x2, y2, color, alpha, thickness, dash, gap) {
